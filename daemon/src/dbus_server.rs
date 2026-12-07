@@ -435,6 +435,8 @@ mod tests {
         match result {
             Ok(_) => panic!("call succeeded, expected an error"),
             Err(zbus::Error::MethodError(name, _, _)) => name.to_string(),
+            // zbus 6 turns replies named by fdo::Error (InvalidArgs, Failed, ...) into FDO.
+            Err(zbus::Error::FDO(err)) => zbus::DBusError::name(&*err).to_string(),
             Err(err) => panic!("expected a D-Bus method error, got {err}"),
         }
     }
