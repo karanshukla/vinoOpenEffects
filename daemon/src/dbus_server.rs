@@ -393,20 +393,16 @@ mod tests {
         let (tx, rx) = mpsc::channel(8);
         let (shutdown_tx, shutdown_rx) = mpsc::channel(1);
 
-        let (a, b) = tokio::net::UnixStream::pair().unwrap();
+        let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
         let server = zbus::connection::Builder::unix_stream(a)
             .server(zbus::Guid::generate())
-            .unwrap()
             .p2p()
             .serve_at(
                 OBJECT_PATH,
                 Daemon1Iface::new(state.clone(), tx.clone(), shutdown_tx),
             )
-            .unwrap()
             .serve_at(OBJECT_PATH, Effects1Iface::new(state.clone(), tx.clone()))
-            .unwrap()
             .serve_at(OBJECT_PATH, Devices1Iface::new(state.clone(), tx))
-            .unwrap()
             .build();
         let client = zbus::connection::Builder::unix_stream(b).p2p().build();
         let (server, client) = tokio::try_join!(server, client).unwrap();
@@ -750,7 +746,7 @@ mod tests {
             args.iter()
                 .map(|a| {
                     let out = signal || a.direction() == Some(zbus_xml::ArgDirection::Out);
-                    format!("{}:{}", if out { "out" } else { "in" }, **a.ty())
+                    format!("{}:{}", if out { "out" } else { "in" }, a.ty())
                 })
                 .collect::<Vec<_>>()
                 .join(",")
@@ -763,12 +759,7 @@ mod tests {
             out.insert(format!("signal {}({})", s.name(), args(s.args(), true)));
         }
         for p in iface.properties() {
-            out.insert(format!(
-                "property {} {} {:?}",
-                p.name(),
-                **p.ty(),
-                p.access()
-            ));
+            out.insert(format!("property {} {} {:?}", p.name(), p.ty(), p.access()));
         }
         out
     }
