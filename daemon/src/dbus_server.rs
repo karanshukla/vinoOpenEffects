@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use shared::dbus::{EFFECT_IDS, VariantMap};
 use tokio::sync::{RwLock, mpsc};
+use zbus::OwnedVariant;
 use zbus::{fdo, interface, object_server::SignalEmitter};
-use zvariant::OwnedValue;
 
 use crate::{
     pipeline::{self, PipelineCommand},
@@ -192,7 +192,7 @@ impl Effects1Iface {
         &self,
         id: &str,
         key: &str,
-        value: OwnedValue,
+        value: OwnedVariant,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> fdo::Result<()> {
         let (params, app) = {
@@ -366,7 +366,7 @@ mod tests {
         config::{AppState, InferenceProvider},
         dbus::{DAEMON_INTERFACE, DEVICES_INTERFACE, EFFECTS_INTERFACE, OBJECT_PATH},
     };
-    use zvariant::Value;
+    use zbus::Variant;
 
     use super::*;
 
@@ -428,7 +428,7 @@ mod tests {
         body: &B,
     ) -> zbus::Result<zbus::Message>
     where
-        B: serde::Serialize + zvariant::DynamicType,
+        B: serde::Serialize + zbus::DynamicType,
     {
         h.client
             .call_method(None::<&str>, OBJECT_PATH, Some(iface), method, body)
@@ -481,7 +481,7 @@ mod tests {
             &h,
             EFFECTS_INTERFACE,
             "SetParam",
-            &("portrait_blur", "strength", Value::from(250u32)),
+            &("portrait_blur", "strength", Variant::from(250u32)),
         )
         .await
         .unwrap();
@@ -512,7 +512,7 @@ mod tests {
                     &h,
                     EFFECTS_INTERFACE,
                     "SetParam",
-                    &("nope", "strength", Value::from(1u32)),
+                    &("nope", "strength", Variant::from(1u32)),
                 )
                 .await,
             ),
@@ -523,7 +523,7 @@ mod tests {
                     &h,
                     EFFECTS_INTERFACE,
                     "SetParam",
-                    &("portrait_blur", "nope", Value::from(1u32)),
+                    &("portrait_blur", "nope", Variant::from(1u32)),
                 )
                 .await,
             ),
@@ -534,7 +534,7 @@ mod tests {
                     &h,
                     EFFECTS_INTERFACE,
                     "SetParam",
-                    &("portrait_blur", "strength", Value::from("loud")),
+                    &("portrait_blur", "strength", Variant::from("loud")),
                 )
                 .await,
             ),

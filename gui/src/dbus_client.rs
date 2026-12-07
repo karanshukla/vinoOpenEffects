@@ -7,7 +7,7 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use shared::dbus::VariantMap;
 use tokio::sync::mpsc;
-use zvariant::{OwnedValue, Value};
+use zbus::{OwnedVariant, Variant};
 
 #[allow(dead_code)]
 mod proxies {
@@ -26,7 +26,7 @@ pub enum GuiCommand {
     SetParam {
         id: String,
         key: String,
-        value: OwnedValue,
+        value: OwnedVariant,
     },
     /// Master passthrough: bypass all effects (`on = true`) or restore them.
     SetBypass {
@@ -124,7 +124,7 @@ async fn handle_command(
             }
         }
         Some(GuiCommand::SetParam { id, key, value }) => {
-            let value: Value<'_> = value.into();
+            let value: Variant<'_> = value.into();
             if let Err(err) = effects.set_param(&id, &key, &value).await {
                 tracing::warn!(%err, id, key, "SetParam failed");
             }
@@ -217,7 +217,7 @@ async fn run_once(
                 let params: VariantMap = args
                     .params
                     .into_iter()
-                    .map(|(k, v)| Ok((k.to_string(), OwnedValue::try_from(v)?)))
+                    .map(|(k, v)| Ok((k.to_string(), OwnedVariant::try_from(v)?)))
                     .collect::<anyhow::Result<_>>()?;
                 update_tx
                     .send(UiUpdate::EffectChanged { id: args.id.to_string(), params })

@@ -1,20 +1,20 @@
 use shared::dbus::VariantMap;
-use zvariant::{OwnedValue, Str};
+use zbus::{OwnedVariant, Str};
 
-pub(crate) fn parse_value(raw: &str) -> OwnedValue {
+pub(crate) fn parse_value(raw: &str) -> OwnedVariant {
     if raw.eq_ignore_ascii_case("true") {
-        return OwnedValue::from(true);
+        return OwnedVariant::from(true);
     }
     if raw.eq_ignore_ascii_case("false") {
-        return OwnedValue::from(false);
+        return OwnedVariant::from(false);
     }
     if let Ok(value) = raw.parse::<u32>() {
-        return OwnedValue::from(value);
+        return OwnedVariant::from(value);
     }
     if let Ok(value) = raw.parse::<i32>() {
-        return OwnedValue::from(value);
+        return OwnedVariant::from(value);
     }
-    OwnedValue::from(Str::from(raw.to_owned()))
+    OwnedVariant::from(Str::from(raw.to_owned()))
 }
 
 pub(crate) fn simple_value(map: &VariantMap, key: &str) -> Option<String> {

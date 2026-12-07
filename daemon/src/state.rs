@@ -5,7 +5,7 @@ use shared::{
         value_as_string, value_as_u32,
     },
 };
-use zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
 use crate::pipeline::{PipelineEvent, probe::PIPEWIRE_NODE_NAME};
 
@@ -200,7 +200,7 @@ impl DaemonState {
 
     pub fn effect_params(&self, id: &str) -> Option<VariantMap> {
         let effects = &self.app.effects;
-        let params: Vec<(&str, OwnedValue)> = match id {
+        let params: Vec<(&str, OwnedVariant)> = match id {
             "center_stage" => {
                 let center_stage = &effects.center_stage;
                 vec![
@@ -288,7 +288,7 @@ impl DaemonState {
 
     /// False for an unknown `id.key` or a value of the wrong type; out-of-range numbers are
     /// clamped (pinned by `tests::set_param_clamps_out_of_range_values`).
-    pub fn set_param(&mut self, id: &str, key: &str, value: &OwnedValue) -> bool {
+    pub fn set_param(&mut self, id: &str, key: &str, value: &OwnedVariant) -> bool {
         let effects = &mut self.app.effects;
         match (id, key) {
             ("center_stage", "zoom") => {
@@ -354,15 +354,15 @@ fn store<T>(slot: &mut T, parsed: Option<T>) -> bool {
     }
 }
 
-fn crop_inset(value: &OwnedValue) -> Option<u32> {
+fn crop_inset(value: &OwnedVariant) -> Option<u32> {
     value_as_u32(value).map(|inset| inset.min(MAX_CROP_INSET_PX))
 }
 
-fn percent(value: &OwnedValue) -> Option<u8> {
+fn percent(value: &OwnedVariant) -> Option<u8> {
     value_as_u32(value).map(|percent| percent.min(MAX_PERCENT) as u8)
 }
 
-fn signed_percent(value: &OwnedValue) -> Option<i8> {
+fn signed_percent(value: &OwnedVariant) -> Option<i8> {
     value_as_i32(value)
         .map(|percent| percent.clamp(*SIGNED_PERCENT.start(), *SIGNED_PERCENT.end()) as i8)
 }
