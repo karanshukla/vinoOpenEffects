@@ -19,8 +19,7 @@ dirs = "7.0.0"
 
 tokio = { version = "1.52.3", features = ["full"] }
 
-zbus = { version = "5", features = ["tokio"] }
-zvariant = "5"
+zbus = { version = "6", features = ["tokio"] }
 
 gstreamer = "0.25.2"
 gstreamer-video = "0.25.2"

@@ -1,6 +1,6 @@
 use std::{env, error::Error, fs, path::PathBuf};
 
-use zbus::{names::BusName, zvariant::ObjectPath};
+use zbus::{ObjectPath, names::BusName};
 use zbus_xml::Node;
 
 fn main() -> Result<(), Box<dyn Error>> {

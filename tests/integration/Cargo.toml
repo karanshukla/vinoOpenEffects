@@ -11,7 +11,6 @@ anyhow.workspace = true
 shared = { package = "vinoopeneffects-shared", path = "../../shared" }
 tokio.workspace = true
 zbus.workspace = true
-zvariant.workspace = true
 gstreamer.workspace = true
 gstreamer-app.workspace = true
 

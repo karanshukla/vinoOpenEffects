@@ -116,7 +116,7 @@ fn slider_row(
     id: &'static str,
     key: &'static str,
     cmd_tx: &CmdTx,
-    to_value: impl Fn(f64) -> zvariant::OwnedValue + 'static,
+    to_value: impl Fn(f64) -> zbus::OwnedVariant + 'static,
 ) -> (gtk::ListBoxRow, SliderCtl) {
     let adjustment = gtk::Adjustment::new(min, min, max, step, step * 10.0, 0.0);
 
@@ -205,7 +205,7 @@ fn connect_debounced_param(
     id: &'static str,
     key: &'static str,
     cmd_tx: &CmdTx,
-    to_value: impl Fn(f64) -> zvariant::OwnedValue + 'static,
+    to_value: impl Fn(f64) -> zbus::OwnedVariant + 'static,
 ) -> (glib::SignalHandlerId, Rc<Cell<Option<Instant>>>) {
     let cmd_tx = cmd_tx.clone();
     let last_input: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));

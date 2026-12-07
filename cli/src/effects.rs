@@ -1,7 +1,7 @@
 use futures_util::StreamExt;
 use shared::dbus::{EFFECTS_INTERFACE, OBJECT_PATH, SERVICE_NAME, VariantMap, value_as_bool};
+use zbus::Variant;
 use zbus::{Connection, Proxy};
-use zvariant::Value;
 
 use crate::args::{CenterStageArgs, EffectArg, EnableFlags, Reaction, StudioLightArgs};
 use crate::bus::effects_proxy;
@@ -166,7 +166,7 @@ pub(crate) async fn set_raw_param(
         .split_once('.')
         .ok_or_else(|| anyhow::anyhow!("expected EFFECT.KEY, e.g. studio_light.brightness"))?;
     let effects = effects_proxy(conn).await?;
-    set_param(&effects, effect, key, Value::from(parse_value(raw_value))).await
+    set_param(&effects, effect, key, Variant::from(parse_value(raw_value))).await
 }
 
 pub(crate) async fn watch(conn: &Connection) -> anyhow::Result<()> {
@@ -222,9 +222,9 @@ async fn set_param<'v>(
     effects: &Proxy<'_>,
     id: &str,
     key: &str,
-    value: impl Into<Value<'v>>,
+    value: impl Into<Variant<'v>>,
 ) -> anyhow::Result<()> {
-    let value: Value<'v> = value.into();
+    let value: Variant<'v> = value.into();
     effects
         .call::<_, _, ()>("SetParam", &(id, key, value))
         .await?;

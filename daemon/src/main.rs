@@ -141,20 +141,20 @@ async fn serve_on_session_bus(
     pipeline_tx: &mpsc::Sender<PipelineCommand>,
     shutdown_tx: mpsc::Sender<()>,
 ) -> anyhow::Result<zbus::Connection> {
-    zbus::connection::Builder::session()?
+    zbus::connection::Builder::session()
         .serve_at(
             OBJECT_PATH,
             Daemon1Iface::new(Arc::clone(state), pipeline_tx.clone(), shutdown_tx),
-        )?
+        )
         .serve_at(
             OBJECT_PATH,
             Effects1Iface::new(Arc::clone(state), pipeline_tx.clone()),
-        )?
+        )
         .serve_at(
             OBJECT_PATH,
             Devices1Iface::new(Arc::clone(state), pipeline_tx.clone()),
-        )?
-        .name(SERVICE_NAME)?
+        )
+        .name(SERVICE_NAME)
         .build()
         .await
         .context("connect to session bus")

@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use shared::dbus::{EFFECT_IDS, VariantMap};
 use tokio::sync::{RwLock, mpsc};
+use zbus::OwnedVariant;
 use zbus::{fdo, interface, object_server::SignalEmitter};
-use zvariant::OwnedValue;
 
 use crate::{
     pipeline::{self, PipelineCommand},
@@ -192,7 +192,7 @@ impl Effects1Iface {
         &self,
         id: &str,
         key: &str,
-        value: OwnedValue,
+        value: OwnedVariant,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> fdo::Result<()> {
         let (params, app) = {
@@ -366,7 +366,7 @@ mod tests {
         config::{AppState, InferenceProvider},
         dbus::{DAEMON_INTERFACE, DEVICES_INTERFACE, EFFECTS_INTERFACE, OBJECT_PATH},
     };
-    use zvariant::Value;
+    use zbus::Variant;
 
     use super::*;
 
@@ -393,20 +393,16 @@ mod tests {
         let (tx, rx) = mpsc::channel(8);
         let (shutdown_tx, shutdown_rx) = mpsc::channel(1);
 
-        let (a, b) = tokio::net::UnixStream::pair().unwrap();
+        let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
         let server = zbus::connection::Builder::unix_stream(a)
             .server(zbus::Guid::generate())
-            .unwrap()
             .p2p()
             .serve_at(
                 OBJECT_PATH,
                 Daemon1Iface::new(state.clone(), tx.clone(), shutdown_tx),
             )
-            .unwrap()
             .serve_at(OBJECT_PATH, Effects1Iface::new(state.clone(), tx.clone()))
-            .unwrap()
             .serve_at(OBJECT_PATH, Devices1Iface::new(state.clone(), tx))
-            .unwrap()
             .build();
         let client = zbus::connection::Builder::unix_stream(b).p2p().build();
         let (server, client) = tokio::try_join!(server, client).unwrap();
@@ -428,7 +424,7 @@ mod tests {
         body: &B,
     ) -> zbus::Result<zbus::Message>
     where
-        B: serde::Serialize + zvariant::DynamicType,
+        B: serde::Serialize + zbus::DynamicType,
     {
         h.client
             .call_method(None::<&str>, OBJECT_PATH, Some(iface), method, body)
@@ -439,6 +435,8 @@ mod tests {
         match result {
             Ok(_) => panic!("call succeeded, expected an error"),
             Err(zbus::Error::MethodError(name, _, _)) => name.to_string(),
+            // zbus 6 turns replies named by fdo::Error (InvalidArgs, Failed, ...) into FDO.
+            Err(zbus::Error::FDO(err)) => zbus::DBusError::name(&*err).to_string(),
             Err(err) => panic!("expected a D-Bus method error, got {err}"),
         }
     }
@@ -481,7 +479,7 @@ mod tests {
             &h,
             EFFECTS_INTERFACE,
             "SetParam",
-            &("portrait_blur", "strength", Value::from(250u32)),
+            &("portrait_blur", "strength", Variant::from(250u32)),
         )
         .await
         .unwrap();
@@ -512,7 +510,7 @@ mod tests {
                     &h,
                     EFFECTS_INTERFACE,
                     "SetParam",
-                    &("nope", "strength", Value::from(1u32)),
+                    &("nope", "strength", Variant::from(1u32)),
                 )
                 .await,
             ),
@@ -523,7 +521,7 @@ mod tests {
                     &h,
                     EFFECTS_INTERFACE,
                     "SetParam",
-                    &("portrait_blur", "nope", Value::from(1u32)),
+                    &("portrait_blur", "nope", Variant::from(1u32)),
                 )
                 .await,
             ),
@@ -534,7 +532,7 @@ mod tests {
                     &h,
                     EFFECTS_INTERFACE,
                     "SetParam",
-                    &("portrait_blur", "strength", Value::from("loud")),
+                    &("portrait_blur", "strength", Variant::from("loud")),
                 )
                 .await,
             ),
@@ -750,7 +748,7 @@ mod tests {
             args.iter()
                 .map(|a| {
                     let out = signal || a.direction() == Some(zbus_xml::ArgDirection::Out);
-                    format!("{}:{}", if out { "out" } else { "in" }, **a.ty())
+                    format!("{}:{}", if out { "out" } else { "in" }, a.ty())
                 })
                 .collect::<Vec<_>>()
                 .join(",")
@@ -763,12 +761,7 @@ mod tests {
             out.insert(format!("signal {}({})", s.name(), args(s.args(), true)));
         }
         for p in iface.properties() {
-            out.insert(format!(
-                "property {} {} {:?}",
-                p.name(),
-                **p.ty(),
-                p.access()
-            ));
+            out.insert(format!("property {} {} {:?}", p.name(), p.ty(), p.access()));
         }
         out
     }
