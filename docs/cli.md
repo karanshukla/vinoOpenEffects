@@ -1,25 +1,13 @@
 # `vinoopeneffects-ctl` CLI reference
 
-`vinoopeneffects-ctl` is the command-line client for the vinoOpenEffects daemon.
-It is a stateless D-Bus client: every command communicates with a running `vinoopeneffects-daemon`
-over the session bus, so the daemon must be running first.
+`vinoopeneffects-ctl` controls `vinoopeneffects-daemon` over the D-Bus session bus, starting the daemon on demand if needed.
 
-```bash
-systemctl --user start vinoopeneffects-daemon   # or: vinoopeneffects-daemon --start
-```
-
-Every command prints help with `--help`; effect subcommands print their current
-state when run with no flags.
-
-```bash
-vinoopeneffects-ctl --help
-vinoopeneffects-ctl studio-light --help
-```
+Every command supports `--help`. Effect subcommands print their current state when run with no flags.
 
 ## Quick start
 
 ```bash
-vinoopeneffects-ctl start                       # arm the virtual camera
+vinoopeneffects-ctl start                       # advertise the virtual camera
 vinoopeneffects-ctl portrait-blur --on --strength 70
 vinoopeneffects-ctl background ~/Pictures/office.jpg
 vinoopeneffects-ctl studio-light --on --intensity 60 --brightness 10
@@ -28,122 +16,72 @@ vinoopeneffects-ctl status
 
 ## Daemon lifecycle
 
-| Command                         | Description                                                                                         |
-| ------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `vinoopeneffects-ctl start`          | Arm the virtual camera. The real camera opens on demand when a consumer (browser, OBS, …) connects. |
-| `vinoopeneffects-ctl stop`           | Tear down the pipeline and release the camera.                                                      |
-| `vinoopeneffects-ctl status`         | Print status plus capabilities (execution provider, model readiness, output sink).            |
-| `vinoopeneffects-ctl status --short` | One-word status, e.g. for Waybar.                                                                   |
-| `vinoopeneffects-ctl status --json`  | Machine-readable status.                                                                            |
-| `vinoopeneffects-ctl inference [ep]` | View or switch the inference execution provider (`auto`, `cpu`, `npu`); `--retry` retries a failed NPU. |
-| `vinoopeneffects-ctl doctor`         | Run diagnostic checks across daemon, NPU, models, cameras, and pipeline.                            |
-| `vinoopeneffects-ctl watch`          | Stream `EffectChanged` signals until interrupted (Ctrl-C).                                          |
-
-Any command targeting the daemon starts it first if it is not already running
-(via the systemd user unit, falling back to D-Bus activation).
+| Command | Description |
+|---|---|
+| `vinoopeneffects-ctl start` | Advertise the virtual camera (physical camera opens when a consumer connects) |
+| `vinoopeneffects-ctl stop` | Stop the pipeline and release the camera |
+| `vinoopeneffects-ctl status` | Print status, inference provider, model readiness, and output sink |
+| `vinoopeneffects-ctl status --short` | One-word status (for Waybar) |
+| `vinoopeneffects-ctl status --json` | JSON status |
+| `vinoopeneffects-ctl inference [ep]` | View or switch inference provider (`auto`, `cpu`, `npu`); `--retry` retries a failed NPU |
+| `vinoopeneffects-ctl doctor` | Check daemon, NPU, models, cameras, pipeline, GUI, and config |
+| `vinoopeneffects-ctl watch` | Stream `EffectChanged` and `BypassChanged` signals until interrupted |
 
 ## Inference execution provider (`inference`)
 
-View or switch the machine-learning execution provider between CPU and NPU at runtime:
+Switch between CPU and Intel NPU at runtime:
 
 ```bash
-vinoopeneffects-ctl inference          # show requested, active, available EPs, and any fallback detail
-vinoopeneffects-ctl inference npu      # switch to Intel NPU (OpenVINO EP)
-vinoopeneffects-ctl inference cpu      # switch to CPU
-vinoopeneffects-ctl inference auto     # auto-select NPU if present, CPU otherwise
-vinoopeneffects-ctl inference --retry  # clear a recorded NPU compile failure and reload
-vinoopeneffects-ctl inference --json   # machine-readable output
+vinoopeneffects-ctl inference          # show requested, active, available EPs, and fallback detail
+vinoopeneffects-ctl inference npu      # use Intel NPU (OpenVINO EP)
+vinoopeneffects-ctl inference cpu      # use CPU
+vinoopeneffects-ctl inference auto     # use NPU if available, else CPU
+vinoopeneffects-ctl inference --retry  # clear recorded NPU failure and reload
+vinoopeneffects-ctl inference --json   # JSON output
 ```
 
-`active` is reported as *degraded* when an NPU is present but not all models run
-on it; `detail` explains the reason and how to fix it, and `status` shows the
-same warning. A failed NPU compilation is recorded so `auto` stays on CPU across
-restarts until you run `--retry` or upgrade the NPU driver or runtime.
+`active` shows `degraded` when an NPU is present but not running all models. A failed NPU compile is remembered so `auto` stays on CPU across restarts until `--retry` or a driver/runtime update.
 
-Provider selections are saved to `~/.config/vinoopeneffects/state.toml` under
-`[inference] provider`. Switching providers while streaming loads the new models
-alongside the old ones so frames continue flowing until the new sessions are
-ready. If `VINOOPENEFFECTS_EP` is set in the daemon's environment, it overrides
-the saved setting.
+Selections persist to `~/.config/vinoopeneffects/state.toml` under `[inference] provider`, and can be overridden with `VINOOPENEFFECTS_EP`.
 
 ## Autostart
 
-Control whether the daemon starts automatically with your desktop session
-(`systemctl --user enable/disable vinoopeneffects-daemon.service`):
+Control whether the daemon starts at login (`systemctl --user enable/disable vinoopeneffects-daemon.service`):
 
-| Command | Description |
-|---|---|
-| `vinoopeneffects-ctl autostart enable` | Start the daemon automatically when the graphical session begins. |
-| `vinoopeneffects-ctl autostart disable` | Stop starting it automatically. |
-| `vinoopeneffects-ctl autostart status` | Show whether autostart is enabled and whether the daemon is running. |
+```bash
+vinoopeneffects-ctl autostart enable
+vinoopeneffects-ctl autostart disable
+vinoopeneffects-ctl autostart status
+```
 
-The unit uses `WantedBy=graphical-session.target`. GNOME and KDE Plasma activate
-that target automatically; sway and Hyprland only do so under systemd
-integration (`sway-systemd`, `uwsm`), so elsewhere `enable` succeeds without
-running at login. `enable`, `status`, and `doctor` (`daemon: session`) warn when
-that target is inactive; see [install.md](install.md#desktops) for compositor
-config alternatives.
+The unit attaches to `graphical-session.target` (automatic on GNOME and KDE Plasma; requires `sway-systemd` or `uwsm` on sway/Hyprland, or see [install.md](install.md#desktops)).
 
 ## Diagnostics (`doctor`)
 
-Inspect the system environment, models, NPU hardware, camera classifications,
-and daemon health in one command:
-
 ```bash
-vinoopeneffects-ctl doctor
+vinoopeneffects-ctl doctor          # human-readable
+vinoopeneffects-ctl doctor --json   # JSON output
 ```
 
-Checks performed:
-
-- **Daemon:** Reachability over D-Bus, D-Bus activation service file validity,
-  and systemd user unit status (diagnoses why activation failed if the daemon is
-  stopped).
-- **Inference:** NPU build feature, ONNX Runtime dynamic library and OpenVINO
-  Execution Provider resolution, and `/dev/accel` hardware nodes.
-- **Models:** Mandatory and optional model file discovery and SHA-256 integrity
-  verification against `manifest.toml`.
-- **Camera:** V4L2 device enumeration with format class tags (`RGB`, `IR`,
-  `meta`) and selected camera validation (warning and suggesting an RGB
-  alternative if an IR sensor is selected).
-- **Pipeline:** PipeWire session socket connectivity and virtual camera node
-  presence.
-- **GUI:** `gtk4paintablesink` and `pipewiresrc` GStreamer element availability
-  (including the package name and install command for Fedora, Fedora Atomic,
-  Debian/Ubuntu, Arch, openSUSE, and openSUSE Aeon/MicroOS if missing), plus
-  GTK 4 and libadwaita versions.
-- **Config:** `state.toml` existence, syntax validity, and unrecognized key
-  detection.
-
-Machine-readable JSON output for bug reports or scripts:
-
-```bash
-vinoopeneffects-ctl doctor --json
-```
-
-Exits with status `1` if any check returns `FAIL`, and `0` otherwise.
+Checks daemon reachability, D-Bus activation and systemd unit status, ONNX Runtime and OpenVINO EP availability, `/dev/accel` NPU nodes, model SHA-256 verification, V4L2 camera classes (`RGB`, `IR`, `meta`), PipeWire virtual camera node, GUI GStreamer plugins and GTK/libadwaita versions, and `state.toml` syntax/keys. Exits `1` if any check fails and `0` otherwise.
 
 ## Effects overview
 
 | Command | Effect ID | What it does |
 |---|---|---|
-| `center-stage` | `center_stage` | Automatic crop and zoom that keeps you framed. |
-| `portrait-blur` | `portrait_blur` | Blurs the background behind you. |
-| `background` | `bg_replace` | Replaces the background with a solid color or image. |
-| `studio-light` | `studio_light` | Brightens and adds contrast to the foreground subject. |
-| `reactions` | `reactions` | Gesture-driven and manual emoji overlay. |
+| `center-stage` | `center_stage` | Automatic crop and zoom to keep you framed |
+| `portrait-blur` | `portrait_blur` | Blur the background |
+| `background` | `bg_replace` | Replace the background with a solid color or image |
+| `studio-light` | `studio_light` | Brighten and add contrast to the subject |
+| `reactions` | `reactions` | Gesture-driven and manual emoji overlay |
 
-List every effect with its on/off state:
+List effects and their state:
 
 ```bash
 vinoopeneffects-ctl effects
-# [on ] center_stage
-# [off] portrait_blur
-# ...
 ```
 
-### Generic enable / disable / toggle
-
-Works for any effect using its kebab-case name:
+Enable, disable, or toggle any effect by kebab-case name:
 
 ```bash
 vinoopeneffects-ctl enable portrait-blur
@@ -153,44 +91,33 @@ vinoopeneffects-ctl toggle reactions
 
 ### Master passthrough
 
-Bypass all effects at once so the virtual camera passes the raw webcam feed
-through untouched. Individual effect settings are preserved and restored when
-passthrough is turned back off.
+Bypass all effects without losing individual effect settings:
 
 ```bash
-vinoopeneffects-ctl passthrough --on    # bypass all effects (raw camera)
-vinoopeneffects-ctl passthrough --off   # re-enable effects
-vinoopeneffects-ctl passthrough         # print current state
+vinoopeneffects-ctl passthrough --on
+vinoopeneffects-ctl passthrough --off
+vinoopeneffects-ctl passthrough
 ```
 
-| Flag | Notes |
-|---|---|
-| `--on` | Bypass all effects (raw camera passthrough). |
-| `--off` | Re-enable effects (turn passthrough off). |
-
 ## Per-effect commands
-
-Each effect subcommand supports `--on` and `--off` along with its effect-specific
-options. Pass any combination in one call, or run with no flags to print the
-current state.
 
 ### Center Stage
 
 ```bash
 vinoopeneffects-ctl center-stage --on --zoom tight --mode single
 vinoopeneffects-ctl center-stage --crop-left 40 --crop-right 40
-vinoopeneffects-ctl center-stage            # print current state
+vinoopeneffects-ctl center-stage
 ```
 
 | Flag | Values | Notes |
 |---|---|---|
-| `--on` / `--off` | — | Enable or disable. |
-| `--zoom` | `subtle`, `normal`, `tight` | Zoom level. |
-| `--mode` | `single`, `group` | Framing mode. |
-| `--crop-top` | `0`–`512` | Manual crop inset (px) from the top edge. |
-| `--crop-bottom` | `0`–`512` | Manual crop inset (px) from the bottom edge. |
-| `--crop-left` | `0`–`512` | Manual crop inset (px) from the left edge. |
-| `--crop-right` | `0`–`512` | Manual crop inset (px) from the right edge. |
+| `--on` / `--off` | — | Enable or disable |
+| `--zoom` | `subtle`, `normal`, `tight` | Zoom level |
+| `--mode` | `single`, `group` | Framing mode |
+| `--crop-top` | `0`–`512` | Top crop inset (px) |
+| `--crop-bottom` | `0`–`512` | Bottom crop inset (px) |
+| `--crop-left` | `0`–`512` | Left crop inset (px) |
+| `--crop-right` | `0`–`512` | Right crop inset (px) |
 
 ### Portrait Blur
 
@@ -200,23 +127,18 @@ vinoopeneffects-ctl portrait-blur --on --strength 75
 
 | Flag | Values | Notes |
 |---|---|---|
-| `--on` / `--off` | — | Enable or disable. |
-| `--strength` | `0`–`100` | Blur strength. |
+| `--on` / `--off` | — | Enable or disable |
+| `--strength` | `0`–`100` | Blur strength |
 
 ### Background replace
 
 ```bash
-vinoopeneffects-ctl background "#1e1e2e"          # solid color, enables the effect
-vinoopeneffects-ctl background ~/Pictures/bg.jpg  # image, enables the effect
-vinoopeneffects-ctl background none               # clear background and disable
-vinoopeneffects-ctl background --off              # disable, keep stored background
+vinoopeneffects-ctl background "#1e1e2e"          # solid color (enables effect)
+vinoopeneffects-ctl background ~/Pictures/bg.jpg  # image (enables effect)
+vinoopeneffects-ctl background none               # clear and disable
+vinoopeneffects-ctl background --off              # disable, keep background
 vinoopeneffects-ctl background                    # print current background
 ```
-
-| Argument / flag | Values | Notes |
-|---|---|---|
-| `VALUE` | `none`, `#RRGGBB`, or an image path | `none` clears and disables; any other value sets the background and enables the effect. |
-| `--off` | — | Disable without changing the stored background. |
 
 ### Studio Light
 
@@ -226,14 +148,15 @@ vinoopeneffects-ctl studio-light --on --intensity 60 --brightness 10 --contrast 
 
 | Flag | Values | Notes |
 |---|---|---|
-| `--on` / `--off` | — | Enable or disable. |
-| `--intensity` | `0`–`100` | Overall intensity. |
-| `--brightness` | `-100`–`100` | Foreground brightness lift, scaled by intensity (default `30`). |
-| `--contrast` | `0`–`100` | Contrast pivoted around the subject's average brightness (`50` is neutral). |
+| `--on` / `--off` | — | Enable or disable |
+| `--intensity` | `0`–`100` | Overall intensity |
+| `--brightness` | `-100`–`100` | Foreground brightness lift (default `30`) |
+| `--contrast` | `0`–`100` | Subject contrast (`50` is neutral) |
+| `--bg-brightness` | `-100`–`100` | Background brightness |
+| `--auto-light` | `true` / `false` | Low-light enhancer (NPU only) |
+| `--auto-strength` | `0`–`100` | Auto light strength |
 
 ### Reactions
-
-Toggle the overlay effect, or trigger a one-shot emoji burst with `react`:
 
 ```bash
 vinoopeneffects-ctl reactions --on
@@ -241,28 +164,19 @@ vinoopeneffects-ctl react thumbs-up
 vinoopeneffects-ctl react heart
 ```
 
-Reaction ids: `thumbs-up` `thumbs-down` `heart` `joy` `tada` `clap`.
-(`thumbs-up`, `thumbs-down`, `heart` are also the three gesture-mapped reactions.)
+Reaction IDs: `heart`, `thumbs-up`, `thumbs-down`, `tada`, `clap`, `wave`, `joy`, `open-mouth`, `cry`, `thinking`.
 
 ## Camera
 
 ```bash
-vinoopeneffects-ctl camera list            # active camera marked with '*'
+vinoopeneffects-ctl camera list                 # active camera marked with '*'
 vinoopeneffects-ctl camera select /dev/video0
-vinoopeneffects-ctl camera info            # virtual-camera node details
+vinoopeneffects-ctl camera info                 # virtual-camera node details
 ```
-
-| Command              | Description                                                  |
-| -------------------- | ------------------------------------------------------------ |
-| `camera list`        | List available cameras; the active one is prefixed with `*`. |
-| `camera select <id>` | Select a camera by id or `/dev/videoN` path.                 |
-| `camera info`        | Print the virtual-camera node info.                          |
 
 ## Low-level `set`
 
-`set` writes any effect parameter directly using `EFFECT.KEY VALUE`, where
-`EFFECT` is the underscore effect id. It bypasses CLI-side validation and is
-mainly an escape hatch / scripting primitive.
+Write any parameter directly using `EFFECT.KEY VALUE` (bypasses CLI validation):
 
 ```bash
 vinoopeneffects-ctl set studio_light.brightness 10
@@ -270,8 +184,7 @@ vinoopeneffects-ctl set center_stage.zoom tight
 vinoopeneffects-ctl set bg_replace.background "#000000"
 ```
 
-Values are parsed as `true`/`false` → bool, integers → number, everything else →
-string.
+Values parse as `true`/`false` (bool), integers (number), or string.
 
 ## Scripting
 
@@ -285,7 +198,7 @@ Waybar module:
 }
 ```
 
-Bind keys (Hyprland example):
+Hyprland keybinds:
 
 ```ini
 bind = $mod, F1, exec, vinoopeneffects-ctl toggle portrait-blur

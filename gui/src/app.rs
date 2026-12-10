@@ -667,7 +667,7 @@ fn apply_inference_changed(w: &Widgets, active: &str, detail: &str) {
 /// The inference row's subtitle: where the models run now, or why not on the NPU.
 fn set_inference_status(w: &Widgets, active: &str, detail: &str) {
     let status = if !detail.is_empty() {
-        format!("Falling back to CPU: {detail}")
+        format!("Using CPU: {detail}")
     } else {
         match active {
             "npu" => "Using NPU",

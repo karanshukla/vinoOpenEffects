@@ -52,7 +52,7 @@ pub fn present(parent: &impl IsA<gtk::Widget>) {
         .application_name("vinoOpenEffects")
         .application_icon(APP_ID)
         .version(shared::version::VERSION)
-        .comments("Real-time webcam effects for Linux")
+        .comments("Webcam effects for Linux")
         .developer_name("Karan Shukla")
         .developers(["Karan Shukla https://github.com/karanshukla"])
         .copyright("© 2026 Karan Shukla\nBased on openeffects © Aryan Kushwaha and contributors")

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/karanshukla/vinoOpenEffects/main/docs/assets/vinoopeneffects.svg" width="112" alt="The vinoOpenEffects mark: a dark viewfinder with a green silhouette over blurred bars and crop brackets">
+  <img src="https://raw.githubusercontent.com/karanshukla/vinoOpenEffects/main/docs/assets/vinoopeneffects.svg" width="112" alt="vinoOpenEffects logo">
 </p>
 
 # vinoOpenEffects
@@ -9,76 +9,59 @@
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](https://github.com/karanshukla/vinoOpenEffects/blob/main/LICENSE)
 [![Language](https://img.shields.io/badge/language-Rust-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 
-Webcam effects for the Linux desktop running locally on your Intel NPU or CPU.
-It exposes a **vinoOpenEffects Virtual Camera** in PipeWire that any video app
-can use (browsers, Zoom, OBS).
+Local webcam effects for Linux running on Intel NPU or CPU. It creates a **vinoOpenEffects Virtual Camera** in PipeWire for apps like Zoom, OBS, and browsers.
 
-- **Portrait blur** and **Background replace** (solid color or custom image)
-- **Studio Light:** brightens and adds contrast to the foreground subject
-  independently of the background
-- **Center Stage:** automatically crops and zooms to keep one face or a group in
-  frame
-- **Reactions:** emoji bursts triggered from the GUI, CLI, or hand gestures
-  (thumbs up, thumbs down, heart, or wave)
+- Portrait blur and background replacement (solid color or custom image)
+- Studio Light to brighten and adjust contrast on your face separately from the background
+- Center Stage to crop and zoom automatically for one person or a group
+- Emoji reactions from the GUI, CLI, or hand gestures (thumbs up, thumbs down, heart, or wave)
 
-All processing runs locally, and the physical webcam only opens while an app is
-actively consuming the virtual camera. Forked from OpenEffects to add Intel NPU
-support for lower CPU usage, reduced battery drain, and improved effects.
+Everything runs locally, and the physical webcam only opens while an app is actively reading from the virtual camera. Forked from [funinkina/openeffects](https://github.com/funinkina/openeffects) to add Intel NPU support and lower CPU/battery usage.
 
 ## Requirements
 
-- Wayland, PipeWire, and WirePlumber (`x86_64` is the only tested architecture)
-- libadwaita 1.7 or newer for the GUI (`--no-gui` installs the daemon and CLI
-  only)
-- Python 3.11 or newer and `curl` to download the models
+- Wayland, PipeWire, and WirePlumber (`x86_64`)
+- libadwaita 1.7+ for the GUI (or `--no-gui` for daemon and CLI only)
+- Python 3.11+ and `curl` for model downloads
 
-See [docs/install.md](docs/install.md) for full distro-by-distro requirements.
+See [docs/install.md](docs/install.md) for distro-specific package notes.
 
 ## Quick start
 
-Install the latest prebuilt release binaries into `~/.local` without root:
+Install the latest release into `~/.local` without root:
 
 ```bash
 curl -fsSL https://github.com/karanshukla/vinoOpenEffects/releases/latest/download/install.sh | bash
 ```
 
-The installer downloads the SHA-256-verified models and uses
-[ovfetch](https://github.com/karanshukla/ovfetch) to install the ONNX Runtime
-build suited to your NPU (or CPU). Pass `-s -- --no-gui` after `bash` to install
-only the daemon and CLI. From a source checkout, run `scripts/install.sh` to
-build from source instead. Distro packages are not yet available.
+The installer downloads SHA-256-verified models and uses [ovfetch](https://github.com/karanshukla/ovfetch) to install the ONNX Runtime build for your NPU or CPU. Pass `-s -- --no-gui` after `bash` to skip the GUI, or run `scripts/install.sh` from a source checkout to build from source.
 
-To upgrade later, choose **Check for Updates** in the window menu or run
-`vinoopeneffects-upgrade`.
+To update later, use **Check for Updates** in the window menu or run `vinoopeneffects-upgrade`.
 
 ## Usage
 
-Launch **vinoOpenEffects** from your application menu, or control it from the
-CLI:
+Open **vinoOpenEffects** from your app launcher, or use the CLI:
 
 ```bash
 vinoopeneffects-ctl start                          # advertise the virtual camera
 vinoopeneffects-ctl portrait-blur --on --strength 70
-vinoopeneffects-ctl doctor                         # verify the installation
+vinoopeneffects-ctl doctor                         # check the installation
 ```
 
-Then select **vinoOpenEffects Virtual Camera** in your video app. See
-[docs/cli.md](docs/cli.md) for the complete command reference.
+Then select **vinoOpenEffects Virtual Camera** in your video app. See [docs/cli.md](docs/cli.md) for all commands.
 
 ## Documentation
 
-| Document | Contents |
-|---|---|
-| [docs/install.md](docs/install.md) | Requirements, distro support, install options, runtime files, uninstalling, and upgrading from `openeffects` |
-| [docs/cli.md](docs/cli.md) | Full `vinoopeneffects-ctl` reference, Waybar integration, and keybind examples |
-| [docs/troubleshooting.md](docs/troubleshooting.md) | Diagnosing issues with `doctor` and common fixes |
-| [docs/hardware.md](docs/hardware.md) | NPU, GPU, and CPU behavior, latency measurements, and webcam quirks |
-| [docs/architecture.md](docs/architecture.md) | Process model, D-Bus API, capture pipeline, and effect internals |
-| [docs/development.md](docs/development.md) | Build dependencies, tests, CI jobs, and release workflow |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Hardware testing priorities and pre-push checks |
-| [SECURITY.md](SECURITY.md) | Privacy guarantees, threat model, and vulnerability reporting |
-| [CHANGELOG.md](CHANGELOG.md) | Release history |
+- [docs/install.md](docs/install.md) — requirements, distro support, install options, runtime files, uninstalling, and migrating from `openeffects`
+- [docs/cli.md](docs/cli.md) — `vinoopeneffects-ctl` reference, Waybar, and keybinds
+- [docs/troubleshooting.md](docs/troubleshooting.md) — `doctor` checks and common fixes
+- [docs/hardware.md](docs/hardware.md) — NPU, GPU, and CPU behavior and camera notes
+- [docs/architecture.md](docs/architecture.md) — process model, D-Bus API, pipeline, and effects
+- [docs/development.md](docs/development.md) — build dependencies, tests, CI, and releases
+- [CONTRIBUTING.md](CONTRIBUTING.md) — testing priorities and pre-push checks
+- [SECURITY.md](SECURITY.md) — privacy model and vulnerability reporting
+- [CHANGELOG.md](CHANGELOG.md) — release history
 
 ## Credits & License
 
-vinoOpenEffects is a hard fork of [funinkina/openeffects](https://github.com/funinkina/openeffects) by Aryan, and keeps its GPL-3.0-or-later license. See [NOTICE](NOTICE) for attribution and [LICENSE](LICENSE) for the license text.
+Forked from [funinkina/openeffects](https://github.com/funinkina/openeffects) by Aryan, licensed under GPL-3.0-or-later. See [NOTICE](NOTICE) and [LICENSE](LICENSE).

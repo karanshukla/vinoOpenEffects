@@ -128,7 +128,7 @@ pub(crate) async fn inference(
         println!(
             "active:    {active}{}",
             if degraded {
-                " (degraded: an NPU is present but unused)"
+                " (degraded: NPU unused)"
             } else {
                 ""
             }

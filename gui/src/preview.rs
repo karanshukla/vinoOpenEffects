@@ -301,7 +301,7 @@ impl Preview {
                 && preview.attempt.get() == attempt
                 && !preview.has_frames.get()
             {
-                preview.show_problem("No video from the virtual camera yet");
+                preview.show_problem("No video from virtual camera");
             }
         });
 
@@ -347,7 +347,7 @@ impl Preview {
     fn on_error(&self, message: &str) {
         self.drop_pipeline();
         self.show_problem(&if message.contains("target not found") {
-            "PipeWire cannot find the virtual camera. Restart the camera service.".to_string()
+            "Virtual camera not found in PipeWire. Restart camera services.".to_string()
         } else {
             format!("Preview error: {message}")
         });
@@ -409,7 +409,7 @@ impl Preview {
                     "Restart failed: {}",
                     String::from_utf8_lossy(&out.stderr).trim()
                 )),
-                _ => preview.show_problem("Could not run systemctl to restart the services."),
+                _ => preview.show_problem("Could not run systemctl."),
             }
         });
     }

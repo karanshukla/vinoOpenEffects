@@ -5,9 +5,8 @@ use clap::{Parser, Subcommand, ValueEnum};
     name = "vinoopeneffects-ctl",
     about = "Control the vinoOpenEffects daemon",
     long_about = "Control the vinoOpenEffects daemon over D-Bus.\n\n\
-        Effects have friendly subcommands (center-stage, portrait-blur, background,\n\
-        studio-light, reactions). Run one with no flags to print its current state,\n\
-        or pass flags to change settings. `set` is a low-level escape hatch.",
+        Run an effect subcommand with no flags to print its state, or pass flags\n\
+        to change settings. Use `set` for raw key/value updates.",
     version = shared::version::VERSION
 )]
 pub(crate) struct Cli {
@@ -19,36 +18,36 @@ pub(crate) struct Cli {
 pub(crate) enum Command {
     /// Show daemon status and capabilities.
     Status {
-        /// Emit machine-readable JSON.
+        /// Output JSON.
         #[arg(long)]
         json: bool,
-        /// Print only the one-word status (Waybar-friendly).
+        /// Print one-word status (for Waybar).
         #[arg(long)]
         short: bool,
     },
-    /// Inspect system environment, models, NPU, cameras, and daemon health.
+    /// Check daemon, NPU, models, cameras, and GUI dependencies.
     Doctor {
-        /// Emit machine-readable JSON.
+        /// Output JSON.
         #[arg(long)]
         json: bool,
     },
-    /// Arm the virtual camera (camera opens on demand when a consumer connects).
+    /// Advertise the virtual camera (opens physical camera on demand).
     Start,
-    /// Tear down the pipeline and release the camera.
+    /// Stop the pipeline and release the camera.
     Stop,
-    /// View or switch inference execution provider (auto, cpu, npu).
+    /// View or switch inference provider (auto, cpu, npu).
     Inference {
-        /// Target provider (auto, cpu, npu). If omitted, displays current provider info.
+        /// Provider (auto, cpu, npu); omit to show current status.
         provider: Option<String>,
-        /// Forget recorded NPU failures and reload the models.
+        /// Clear recorded NPU failures and reload models.
         #[arg(long, conflicts_with = "provider")]
         retry: bool,
-        /// Emit machine-readable JSON.
+        /// Output JSON.
         #[arg(long)]
         json: bool,
     },
 
-    /// List every effect with its current enabled state.
+    /// List all effects and their state.
     Effects,
 
     /// Enable an effect.
@@ -61,16 +60,16 @@ pub(crate) enum Command {
         #[arg(value_enum)]
         effect: EffectArg,
     },
-    /// Flip an effect on/off.
+    /// Toggle an effect on or off.
     Toggle {
         #[arg(value_enum)]
         effect: EffectArg,
     },
 
-    /// Center Stage: auto crop+zoom that keeps you framed.
+    /// Center Stage: auto crop and zoom.
     CenterStage(CenterStageArgs),
 
-    /// Portrait Blur: blur the background behind you.
+    /// Portrait Blur: blur the background.
     PortraitBlur {
         #[command(flatten)]
         toggle: EnableFlags,
@@ -79,12 +78,11 @@ pub(crate) enum Command {
         strength: Option<u8>,
     },
 
-    /// Background replace: swap the background for a color or image.
+    /// Background: replace the background with a color or image.
     Background {
-        /// `none` to clear/disable, a `#RRGGBB` color, or a path to an image.
-        /// Omit to print the current background.
+        /// `none` to clear and disable, `#RRGGBB`, or an image path; omit to print current.
         value: Option<String>,
-        /// Disable the effect without changing the stored background.
+        /// Disable without clearing the stored background.
         #[arg(long)]
         off: bool,
     },
@@ -92,46 +90,47 @@ pub(crate) enum Command {
     /// Studio Light: brighten and add contrast to your face.
     StudioLight(StudioLightArgs),
 
-    /// Reactions: gesture/emoji overlay. Toggle the effect or fire a one-shot burst.
+    /// Reactions: toggle gesture-triggered emoji overlays.
     Reactions {
         #[command(flatten)]
         toggle: EnableFlags,
     },
-    /// Fire a one-shot emoji burst.
+    /// Trigger a one-shot emoji burst.
     React {
         #[arg(value_enum)]
         reaction: Reaction,
     },
 
+    /// Bypass all effects (raw camera passthrough).
     Passthrough {
-        /// Bypass all effects — raw camera passthrough.
+        /// Bypass all effects.
         #[arg(long)]
         on: bool,
-        /// Re-enable effects (turn passthrough off).
+        /// Re-enable effects.
         #[arg(long, conflicts_with = "on")]
         off: bool,
     },
 
-    /// Low-level: set any effect param directly (EFFECT.KEY VALUE).
+    /// Set a raw effect parameter (EFFECT.KEY VALUE).
     Set {
         /// e.g. studio_light.brightness
         assignment: String,
         value: String,
     },
 
-    /// Camera selection and virtual-camera info.
+    /// Select a camera or inspect virtual camera info.
     Camera {
         #[command(subcommand)]
         command: CameraCommand,
     },
 
-    /// Manage starting the daemon automatically with the desktop session.
+    /// Manage daemon autostart on login.
     Autostart {
         #[command(subcommand)]
         command: AutostartCommand,
     },
 
-    /// Stream EffectChanged signals until interrupted.
+    /// Stream effect changes until interrupted.
     Watch,
 }
 
@@ -175,11 +174,10 @@ pub(crate) struct StudioLightArgs {
     /// Background brightness (-100 to 100).
     #[arg(long, value_parser = clap::value_parser!(i8).range(-100..=100))]
     pub(crate) bg_brightness: Option<i8>,
-    /// Auto light: a low-light model that brightens dark frames. Needs an
-    /// NPU; does nothing without one.
+    /// Low-light enhancer (NPU only; no-op without one).
     #[arg(long)]
     pub(crate) auto_light: Option<bool>,
-    /// How much of auto light's correction to apply (0-100).
+    /// Auto light strength (0-100).
     #[arg(long, value_parser = clap::value_parser!(u8).range(0..=100))]
     pub(crate) auto_strength: Option<u8>,
 }
@@ -293,21 +291,21 @@ impl Reaction {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum CameraCommand {
-    /// List available cameras (the active one is marked).
+    /// List available cameras.
     List,
     /// Select a camera by id or /dev/videoN path.
     Select { id: String },
-    /// Show the virtual-camera node info.
+    /// Show virtual-camera node info.
     Info,
 }
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum AutostartCommand {
-    /// Start the daemon automatically with the graphical session.
+    /// Start daemon automatically at login.
     Enable,
-    /// Stop starting the daemon automatically.
+    /// Disable daemon autostart.
     Disable,
-    /// Show whether autostart is enabled and the daemon is running.
+    /// Show autostart and daemon status.
     Status,
 }
 
