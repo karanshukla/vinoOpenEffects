@@ -216,10 +216,10 @@ fn add_models_group(page: &adw::PreferencesPage) -> ModelsGroup {
     ModelsGroup { group, rows }
 }
 
-const KEEP_RUNNING_SUBTITLE: &str = "Keep camera effects active after closing this window";
+const KEEP_RUNNING_SUBTITLE: &str = "Keep effects active after closing this window";
 const KEEP_RUNNING_FORCED: &str = "Always on while Start at Login is enabled";
 const UNSUPPORTED_SESSION_SUBTITLE: &str =
-    "Unsupported in this desktop session. Start it from your compositor config instead.";
+    "Unsupported in this session. Start from your compositor config.";
 
 fn sync_keep_running_row(row: &adw::SwitchRow, start_at_login: bool) {
     row.set_sensitive(!start_at_login);

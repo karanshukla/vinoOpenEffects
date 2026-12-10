@@ -77,12 +77,12 @@ fn check() -> Result<Found, String> {
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
-        .map_err(|_| "Could not check for updates: curl is not installed.".to_string())?;
+        .map_err(|_| "Could not check for updates: curl is missing.".to_string())?;
     if !out.status.success() {
-        return Err("Could not reach GitHub. Check your internet connection and try again.".into());
+        return Err("Could not reach GitHub.".into());
     }
     let latest = latest_tag(&String::from_utf8_lossy(&out.stdout))
-        .ok_or_else(|| "Could not read the latest release from GitHub.".to_string())?;
+        .ok_or_else(|| "Could not read latest release from GitHub.".to_string())?;
     Ok(if is_newer(CURRENT, &latest) {
         Found::Newer(latest)
     } else {
@@ -130,18 +130,18 @@ pub fn present(parent: &impl IsA<gtk::Widget>) {
     glib::spawn_future_local(async move {
         let found = gio::spawn_blocking(check)
             .await
-            .unwrap_or_else(|_| Err("The update check did not finish.".into()));
+            .unwrap_or_else(|_| Err("Update check did not finish.".into()));
         match found {
             Ok(Found::Newer(tag)) => offer(&parent, tag),
             Ok(Found::Latest(latest)) => {
                 let body = if parts(CURRENT).is_some() {
                     format!("vinoOpenEffects {CURRENT} is up to date.")
                 } else {
-                    format!("This is a development build. The latest release is {latest}.")
+                    format!("Development build. Latest release is {latest}.")
                 };
                 alert("Up to Date", &body).present(Some(&parent));
             }
-            Err(why) => alert("Could Not Check for Updates", &why).present(Some(&parent)),
+            Err(why) => alert("Update Check Failed", &why).present(Some(&parent)),
         }
     });
 }
@@ -151,7 +151,7 @@ fn offer(parent: &gtk::Widget, tag: String) {
     let body = if upgrade.is_some() {
         format!("{tag} is available. Updating briefly pauses the camera.")
     } else {
-        format!("{tag} is available. See the GitHub release page for manual update instructions.")
+        format!("{tag} is available on GitHub.")
     };
     let dialog = adw::AlertDialog::new(Some("Update Available"), Some(&body));
     dialog.add_response("cancel", "Not Now");
@@ -187,7 +187,7 @@ fn offer(parent: &gtk::Widget, tag: String) {
 fn run_install(parent: &gtk::Widget, upgrade: PathBuf, tag: String) {
     let progress = adw::AlertDialog::new(
         Some(&format!("Installing {tag}")),
-        Some("This may take a few minutes."),
+        Some("Downloading and installing…"),
     );
     progress.set_can_close(false);
     progress.present(Some(parent));
@@ -196,7 +196,7 @@ fn run_install(parent: &gtk::Widget, upgrade: PathBuf, tag: String) {
         let for_thread = tag.clone();
         let result = gio::spawn_blocking(move || install(upgrade, for_thread))
             .await
-            .unwrap_or_else(|_| Err("The update process exited unexpectedly.".into()));
+            .unwrap_or_else(|_| Err("Update exited unexpectedly.".into()));
         progress.set_can_close(true);
         progress.force_close();
         let (heading, body) = match result {
@@ -204,7 +204,7 @@ fn run_install(parent: &gtk::Widget, upgrade: PathBuf, tag: String) {
                 "Updated".to_string(),
                 format!("Restart vinoOpenEffects to use {tag}."),
             ),
-            Err(why) => (format!("Could Not Install {tag}"), why),
+            Err(why) => ("Update Failed".to_string(), why),
         };
         alert(&heading, &body).present(Some(&parent));
     });

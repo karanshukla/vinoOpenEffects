@@ -32,7 +32,7 @@ fn fingerprint() -> failure::Fingerprint {
 fn recorded_failure() -> Option<String> {
     let record = failure::read(&failure::default_path()?, &fingerprint())?;
     Some(format!(
-        "NPU skipped after an earlier failure ({}); run `vinoopeneffects-ctl inference --retry` to try it again",
+        "NPU skipped after earlier failure ({}); run `vinoopeneffects-ctl inference --retry`",
         record.reason
     ))
 }
@@ -79,14 +79,14 @@ pub fn probe_npu() -> NpuProbe {
     if !npu_present() {
         return NpuProbe {
             available: false,
-            reason: Some("no Intel NPU hardware detected (no intel_vpu node in /dev/accel)".into()),
+            reason: Some("no Intel NPU found in /dev/accel".into()),
         };
     }
     if shared::accel::probe().denied() {
         return NpuProbe {
             available: false,
             reason: Some(format!(
-                "no permission to open the NPU in /dev/accel; {}",
+                "cannot open /dev/accel; {}",
                 shared::accel::PERMISSION_FIX
             )),
         };
@@ -94,15 +94,13 @@ pub fn probe_npu() -> NpuProbe {
     if let Err(e) = ensure_runtime() {
         return NpuProbe {
             available: false,
-            reason: Some(format!("onnxruntime library unavailable: {e}")),
+            reason: Some(format!("onnxruntime unavailable: {e}")),
         };
     }
     if !ort::ep::OpenVINO::is_available().unwrap_or(false) {
         return NpuProbe {
             available: false,
-            reason: Some(format!(
-                "onnxruntime has no OpenVINO execution provider; {RUNTIME_FIX}"
-            )),
+            reason: Some(format!("onnxruntime lacks OpenVINO support; {RUNTIME_FIX}")),
         };
     }
     NpuProbe {
