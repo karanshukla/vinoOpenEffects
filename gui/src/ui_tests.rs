@@ -313,3 +313,238 @@ fn daemon_status_and_inference_banners_trigger_actions() {
     h.run_steps(2);
     assert!(matches!(cmd_rx.try_recv(), Ok(GuiCommand::RetryInference)));
 }
+
+fn drain_cmds(rx: &mut tokio_mpsc::UnboundedReceiver<GuiCommand>) -> Vec<GuiCommand> {
+    let mut out = Vec::new();
+    while let Ok(cmd) = rx.try_recv() {
+        out.push(cmd);
+    }
+    out
+}
+
+#[test]
+fn center_stage_expand_toggle_and_options_send_commands() {
+    let (mut h, mut cmd_rx, _tx) = make_harness(960.0, 680.0, 1.0, |_| {});
+    h.get_by_role_and_label(Role::Button, "Expand Center Stage")
+        .click();
+    h.get_by_role_and_label(Role::Switch, "Center Stage")
+        .click();
+    h.run_steps(2);
+
+    let cmds = drain_cmds(&mut cmd_rx);
+    assert!(
+        cmds.iter()
+            .any(|c| matches!(c, GuiCommand::SetEnabled { id, on: true } if id == "center_stage")),
+        "{cmds:?}"
+    );
+
+    h.get_by_role_and_label(Role::RadioButton, "Tight").click();
+    h.get_by_role_and_label(Role::RadioButton, "Whole Group")
+        .click();
+    h.run_steps(2);
+
+    let cmds = drain_cmds(&mut cmd_rx);
+    assert!(
+        cmds.iter().any(|c| matches!(
+            c,
+            GuiCommand::SetParam { id, key, value }
+                if id == "center_stage"
+                    && key == "zoom"
+                    && shared::dbus::value_as_string(value).as_deref() == Some("tight")
+        )),
+        "{cmds:?}"
+    );
+    assert!(
+        cmds.iter().any(|c| matches!(
+            c,
+            GuiCommand::SetParam { id, key, value }
+                if id == "center_stage"
+                    && key == "mode"
+                    && shared::dbus::value_as_string(value).as_deref() == Some("group")
+        )),
+        "{cmds:?}"
+    );
+}
+
+#[test]
+fn background_blur_replace_swatches_and_custom_color_send_commands() {
+    let (mut h, mut cmd_rx, _tx) = make_harness(960.0, 680.0, 1.0, |_| {});
+    h.get_by_role_and_label(Role::Switch, "Background").click();
+    h.run_steps(2);
+    let cmds = drain_cmds(&mut cmd_rx);
+    assert!(
+        cmds.iter()
+            .any(|c| matches!(c, GuiCommand::SetEnabled { id, on: true } if id == "portrait_blur")),
+        "{cmds:?}"
+    );
+
+    h.get_by_role_and_label(Role::RadioButton, "High").click();
+    h.run_steps(2);
+    let cmds = drain_cmds(&mut cmd_rx);
+    assert!(
+        cmds.iter().any(|c| matches!(
+            c,
+            GuiCommand::SetParam { id, key, value }
+                if id == "portrait_blur"
+                    && key == "strength"
+                    && shared::dbus::value_as_u32(value) == Some(100)
+        )),
+        "{cmds:?}"
+    );
+
+    h.get_by_role_and_label(Role::RadioButton, "Replace")
+        .click();
+    h.run_steps(2);
+    drain_cmds(&mut cmd_rx);
+
+    h.get_by_role_and_label(Role::RadioButton, "Charcoal")
+        .click();
+    h.run_steps(2);
+    let cmds = drain_cmds(&mut cmd_rx);
+    assert!(
+        cmds.iter().any(|c| matches!(
+            c,
+            GuiCommand::SetParam { id, key, value }
+                if id == "bg_replace"
+                    && key == "background"
+                    && shared::dbus::value_as_string(value).as_deref() == Some("#1e1e2e")
+        )),
+        "{cmds:?}"
+    );
+
+    h.get_by_role_and_label(Role::Button, "Custom color")
+        .click();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::Button, "Apply color").click();
+    h.run_steps(2);
+    let cmds = drain_cmds(&mut cmd_rx);
+    assert!(
+        cmds.iter()
+            .any(|c| matches!(c, GuiCommand::SetParam { id, key, .. } if id == "bg_replace" && key == "background")),
+        "{cmds:?}"
+    );
+}
+
+#[test]
+fn studio_light_expand_and_npu_auto_light_toggle() {
+    let (mut h, mut cmd_rx, update_tx) = make_harness(960.0, 680.0, 1.0, |_| {});
+    let caps: VariantMap = [(
+        "inference_available".into(),
+        shared::dbus::str_array_value(&["cpu", "npu"]),
+    )]
+    .into();
+    let _ = update_tx.send(UiUpdate::Capabilities(caps));
+    h.run_steps(2);
+
+    h.get_by_role_and_label(Role::Button, "Expand Studio Light")
+        .click();
+    h.get_by_role_and_label(Role::Switch, "Studio Light")
+        .click();
+    h.run_steps(2);
+    let cmds = drain_cmds(&mut cmd_rx);
+    assert!(
+        cmds.iter()
+            .any(|c| matches!(c, GuiCommand::SetEnabled { id, on: true } if id == "studio_light")),
+        "{cmds:?}"
+    );
+
+    h.get_by_role_and_label(Role::Switch, "Brighten dark frames")
+        .click();
+    h.run_steps(2);
+    let cmds = drain_cmds(&mut cmd_rx);
+    assert!(
+        cmds.iter().any(|c| matches!(
+            c,
+            GuiCommand::SetParam { id, key, value }
+                if id == "studio_light"
+                    && key == "auto_light"
+                    && shared::dbus::value_as_bool(value) == Some(true)
+        )),
+        "{cmds:?}"
+    );
+}
+
+#[test]
+fn reactions_expand_toggle_and_trigger_emoji() {
+    let (mut h, mut cmd_rx, _tx) = make_harness(960.0, 680.0, 1.0, |_| {});
+    h.get_by_role_and_label(Role::Button, "Expand Gesture Reactions")
+        .click();
+    h.get_by_role_and_label(Role::Switch, "Gesture Reactions")
+        .click();
+    h.run_steps(2);
+    let cmds = drain_cmds(&mut cmd_rx);
+    assert!(
+        cmds.iter()
+            .any(|c| matches!(c, GuiCommand::SetEnabled { id, on: true } if id == "reactions")),
+        "{cmds:?}"
+    );
+
+    h.get_by_role_and_label(Role::Button, "Heart").click();
+    h.run_steps(2);
+    let cmds = drain_cmds(&mut cmd_rx);
+    assert!(
+        cmds.iter()
+            .any(|c| matches!(c, GuiCommand::TriggerReaction { id } if id == "heart")),
+        "{cmds:?}"
+    );
+}
+
+#[test]
+fn preferences_processor_and_inline_delete_confirmation() {
+    let (mut h, mut cmd_rx, update_tx) = make_harness(960.0, 680.0, 1.0, |app| {
+        app.page = Page::Preferences;
+        app.state.confirm_delete_models = true;
+        app.state.delete_error = Some("Could not delete".into());
+    });
+    let caps: VariantMap = [
+        ("models_ready".into(), bool_value(false)),
+        (
+            "inference_available".into(),
+            shared::dbus::str_array_value(&["cpu", "npu"]),
+        ),
+    ]
+    .into();
+    let _ = update_tx.send(UiUpdate::Capabilities(caps));
+    h.run_steps(3);
+
+    assert!(h.query_by_role_and_label(Role::Button, "Delete").is_some());
+    assert!(h.query_by_role_and_label(Role::Button, "Cancel").is_some());
+    h.get_by_role_and_label(Role::Button, "Cancel").click();
+    h.get_by_role_and_label(Role::Button, "Dismiss").click();
+    h.get_by_role_and_label(Role::RadioButton, "CPU").click();
+    h.run_steps(2);
+
+    let cmds = drain_cmds(&mut cmd_rx);
+    assert!(
+        cmds.iter()
+            .any(|c| matches!(c, GuiCommand::SetInferenceProvider(p) if p == "cpu")),
+        "{cmds:?}"
+    );
+}
+
+#[test]
+fn preview_problem_and_live_states_and_toast_render() {
+    let (mut h, _rx, _tx) = make_harness(960.0, 680.0, 1.0, |app| {
+        app.preview.show_problem("No video from virtual camera");
+        app.state
+            .show_toast("Models deleted", std::time::Instant::now());
+    });
+    assert!(
+        h.query_by_role_and_label(Role::Button, "Try again")
+            .is_some()
+    );
+    assert!(
+        h.query_by_role_and_label(Role::Button, "Restart camera services")
+            .is_some()
+    );
+    assert!(h.query_by_label("Models deleted").is_some());
+
+    // Live state on wide window shows "Virtual camera live".
+    h.state_mut().app.preview.problem = None;
+    h.state_mut().app.preview.has_frames = true;
+    h.run_steps(2);
+    assert!(
+        h.query_by_role_and_label(Role::Label, "Virtual camera live")
+            .is_some()
+    );
+}
