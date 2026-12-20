@@ -73,14 +73,13 @@ pub struct GstPlugin {
     suse: &'static str,
 }
 
-pub const GTK4_SINK: GstPlugin = GstPlugin {
-    element: "gtk4paintablesink",
-    file: "libgstgtk4.so",
-    fedora: "gstreamer1-plugin-gtk4",
-    debian: "gstreamer1.0-gtk4",
-    arch: "gst-plugin-gtk4",
-    // openSUSE ships the gtk4 sink inside the gst-plugins-rs bundle, not on its own.
-    suse: "gstreamer-plugins-rs",
+pub const APP_SINK: GstPlugin = GstPlugin {
+    element: "appsink",
+    file: "libgstapp.so",
+    fedora: "gstreamer1-plugins-base",
+    debian: "gstreamer1.0-plugins-base",
+    arch: "gst-plugins-base",
+    suse: "gstreamer-plugins-base",
 };
 
 pub const PIPEWIRE_SRC: GstPlugin = GstPlugin {
@@ -151,24 +150,22 @@ fn generic_remedy(plugin: &GstPlugin) -> (String, String) {
     )
 }
 
-pub fn gtk4_sink_verdict(sink_found: bool, distro: Option<&DistroInfo>) -> Check {
+pub fn app_sink_verdict(sink_found: bool, distro: Option<&DistroInfo>) -> Check {
     if sink_found {
         Check::new(
             "gui",
             "sink",
             Status::Ok,
-            "gtk4paintablesink element available for live preview",
+            "appsink element available for live preview",
             None,
         )
     } else {
-        let (pkg, cmd) = package_remedy(&GTK4_SINK, distro);
+        let (pkg, cmd) = package_remedy(&APP_SINK, distro);
         Check::new(
             "gui",
             "sink",
             Status::Fail,
-            format!(
-                "gtk4paintablesink element missing (needs {pkg}); live preview cannot render frames"
-            ),
+            format!("appsink element missing (needs {pkg}); live preview cannot render frames"),
             Some(cmd),
         )
     }
@@ -198,49 +195,8 @@ pub fn pipewire_src_verdict(found: bool, distro: Option<&DistroInfo>) -> Check {
     }
 }
 
-/// The oldest libadwaita the GUI builds against (`v1_7` in `gui/Cargo.toml`).
-const MIN_ADW: (u32, u32) = (1, 7);
-
-fn major_minor(version: &str) -> Option<(u32, u32)> {
-    let mut parts = version.split('.').map(|p| p.parse::<u32>().ok());
-    Some((parts.next()??, parts.next()??))
-}
-
-pub fn gtk_versions_verdict(gtk_ver: Option<&str>, adw_ver: Option<&str>) -> Check {
-    match (gtk_ver, adw_ver) {
-        (Some(gtk), Some(adw)) if major_minor(adw).is_some_and(|v| v < MIN_ADW) => Check::new(
-            "gui",
-            "libraries",
-            Status::Warn,
-            format!(
-                "GTK {gtk}, Libadwaita {adw}: GUI requires Libadwaita {}.{} or newer",
-                MIN_ADW.0, MIN_ADW.1
-            ),
-            Some(
-                "use the CLI (scripts/install.sh --no-gui) or upgrade to a newer distro release for the GUI"
-                    .into(),
-            ),
-        ),
-        (Some(gtk), Some(adw)) => Check::new(
-            "gui",
-            "libraries",
-            Status::Ok,
-            format!("GTK {gtk}, Libadwaita {adw}"),
-            None,
-        ),
-        (Some(gtk), None) => Check::new("gui", "libraries", Status::Ok, format!("GTK {gtk}"), None),
-        _ => Check::new(
-            "gui",
-            "libraries",
-            Status::Info,
-            "GTK / Libadwaita versions not queried",
-            None,
-        ),
-    }
-}
-
-pub fn probe_gtk4_sink() -> bool {
-    probe_gst_plugin(&GTK4_SINK)
+pub fn probe_app_sink() -> bool {
+    probe_gst_plugin(&APP_SINK)
 }
 
 pub fn probe_pipewire_src() -> bool {
@@ -298,26 +254,6 @@ fn root_read_only(mounts: &str) -> bool {
         .is_some_and(|opts| opts.split(',').any(|o| o == "ro"))
 }
 
-pub fn probe_gtk_versions() -> (Option<String>, Option<String>) {
-    use std::process::Command;
-
-    let gtk = Command::new("pkg-config")
-        .args(["--modversion", "gtk4"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
-
-    let adw = Command::new("pkg-config")
-        .args(["--modversion", "libadwaita-1"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
-
-    (gtk, adw)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -335,34 +271,37 @@ mod tests {
     }
 
     #[test]
-    fn test_gtk4_sink_verdict_fedora_names_gstreamer1_plugin_gtk4() {
+    fn test_app_sink_verdict_fedora_names_gstreamer1_plugins_base() {
         let distro = DistroInfo {
             id: "fedora".into(),
             id_like: "".into(),
             ostree: false,
             read_only: false,
         };
-        let c = gtk4_sink_verdict(false, Some(&distro));
+        let c = app_sink_verdict(false, Some(&distro));
         assert_eq!(c.status, Status::Fail);
-        assert!(c.detail.contains("gstreamer1-plugin-gtk4"));
+        assert!(c.detail.contains("gstreamer1-plugins-base"));
         assert_eq!(
             c.fix,
-            Some("sudo dnf install gstreamer1-plugin-gtk4".into())
+            Some("sudo dnf install gstreamer1-plugins-base".into())
         );
     }
 
     #[test]
-    fn test_gtk4_sink_verdict_ubuntu_names_pkg() {
+    fn test_app_sink_verdict_ubuntu_names_pkg() {
         let distro = DistroInfo {
             id: "ubuntu".into(),
             id_like: "debian".into(),
             ostree: false,
             read_only: false,
         };
-        let c = gtk4_sink_verdict(false, Some(&distro));
+        let c = app_sink_verdict(false, Some(&distro));
         assert_eq!(c.status, Status::Fail);
-        assert!(c.detail.contains("gstreamer1.0-gtk4"));
-        assert_eq!(c.fix, Some("sudo apt install gstreamer1.0-gtk4".into()));
+        assert!(c.detail.contains("gstreamer1.0-plugins-base"));
+        assert_eq!(
+            c.fix,
+            Some("sudo apt install gstreamer1.0-plugins-base".into())
+        );
     }
 
     fn distro(os_release: &str, ostree: bool) -> DistroInfo {
@@ -386,8 +325,8 @@ mod tests {
             ..distro("ID=steamos\nID_LIKE=arch\n", false)
         };
         assert_eq!(
-            package_remedy(&GTK4_SINK, Some(&steamos)).1,
-            "install gst-plugin-gtk4 using your image's package tool"
+            package_remedy(&APP_SINK, Some(&steamos)).1,
+            "install gst-plugins-base using your image's package tool"
         );
         let suse = DistroInfo {
             read_only: true,
@@ -397,7 +336,7 @@ mod tests {
             )
         };
         assert!(
-            package_remedy(&GTK4_SINK, Some(&suse))
+            package_remedy(&APP_SINK, Some(&suse))
                 .1
                 .starts_with("sudo transactional-update pkg install")
         );
@@ -417,10 +356,10 @@ mod tests {
     #[test]
     fn atomic_fedora_layers_with_rpm_ostree() {
         let kinoite = distro("ID=fedora\nVARIANT_ID=kinoite\n", true);
-        let (_, cmd) = package_remedy(&GTK4_SINK, Some(&kinoite));
+        let (_, cmd) = package_remedy(&APP_SINK, Some(&kinoite));
         assert_eq!(
             cmd,
-            "rpm-ostree install gstreamer1-plugin-gtk4, then reboot"
+            "rpm-ostree install gstreamer1-plugins-base, then reboot"
         );
         let bazzite = distro("ID=bazzite\nID_LIKE=\"fedora\"\n", true);
         let (_, cmd) = package_remedy(&PIPEWIRE_SRC, Some(&bazzite));
@@ -428,14 +367,14 @@ mod tests {
     }
 
     #[test]
-    fn opensuse_names_the_rs_bundle_and_transactional_update_on_aeon() {
+    fn opensuse_names_plugins_base_and_transactional_update_on_aeon() {
         let tw = distro(
             "ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n",
             false,
         );
-        let (pkg, cmd) = package_remedy(&GTK4_SINK, Some(&tw));
-        assert_eq!(pkg, "gstreamer-plugins-rs");
-        assert_eq!(cmd, "sudo zypper install gstreamer-plugins-rs");
+        let (pkg, cmd) = package_remedy(&APP_SINK, Some(&tw));
+        assert_eq!(pkg, "gstreamer-plugins-base");
+        assert_eq!(cmd, "sudo zypper install gstreamer-plugins-base");
         let aeon = distro("ID=\"opensuse-aeon\"\nID_LIKE=\"suse opensuse\"\n", false);
         let (_, cmd) = package_remedy(&PIPEWIRE_SRC, Some(&aeon));
         assert_eq!(
@@ -461,8 +400,8 @@ mod tests {
     #[test]
     fn unknown_distro_names_the_element_not_a_package_manager() {
         let void = distro("ID=void\n", false);
-        let (_, cmd) = package_remedy(&GTK4_SINK, Some(&void));
-        assert!(cmd.contains("gtk4paintablesink"), "{cmd}");
+        let (_, cmd) = package_remedy(&APP_SINK, Some(&void));
+        assert!(cmd.contains("appsink"), "{cmd}");
         assert!(!cmd.starts_with("sudo"), "{cmd}");
     }
 
@@ -478,23 +417,8 @@ mod tests {
     }
 
     #[test]
-    fn old_libadwaita_warns_that_the_gui_will_not_run() {
-        let c = gtk_versions_verdict(Some("4.14.5"), Some("1.5.0"));
-        assert_eq!(c.status, Status::Warn);
-        assert!(c.detail.contains("1.7"), "{}", c.detail);
-        assert_eq!(
-            gtk_versions_verdict(Some("4.20.1"), Some("1.7.6")).status,
-            Status::Ok
-        );
-        assert_eq!(
-            gtk_versions_verdict(Some("4.20.1"), Some("1.10.0")).status,
-            Status::Ok
-        );
-    }
-
-    #[test]
-    fn test_gtk4_sink_verdict_ok() {
-        let c = gtk4_sink_verdict(true, None);
+    fn test_app_sink_verdict_ok() {
+        let c = app_sink_verdict(true, None);
         assert_eq!(c.status, Status::Ok);
     }
 }

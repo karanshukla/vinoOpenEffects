@@ -139,6 +139,25 @@ pub fn tilde(path: &Path) -> String {
     }
 }
 
+/// SI base-1000 byte size (`"8.4 MB"`, `"512 KB"`, `"0 B"`).
+pub fn format_size(bytes: u64) -> String {
+    const UNITS: [(&str, f64); 3] = [("GB", 1e9), ("MB", 1e6), ("KB", 1e3)];
+    for (unit, scale) in UNITS {
+        if bytes as f64 >= scale {
+            return format!("{:.1} {unit}", bytes as f64 / scale);
+        }
+    }
+    format!("{bytes} B")
+}
+
+/// Path to `vinoopeneffects-upgrade` installed by a release tarball, if present.
+pub fn upgrade_command() -> Option<PathBuf> {
+    let path = dirs::executable_dir()
+        .or_else(|| dirs::home_dir().map(|home| home.join(".local/bin")))?
+        .join("vinoopeneffects-upgrade");
+    path.is_file().then_some(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

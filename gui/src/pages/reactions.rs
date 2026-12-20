@@ -1,104 +1,102 @@
-//! Reactions card: the switch turns on gesture triggers; the emoji buttons
-//! fire a burst whatever it says.
+//! Gesture Reactions effect section: the switch turns on gesture triggers;
+//! the 10 emoji buttons fire a burst whatever the switch says.
 
-use adw::prelude::*;
-use shared::dbus::{VariantMap, value_as_bool};
+use std::collections::HashMap;
+
+use vino_ui::eframe::egui::{
+    self, Color32, CornerRadius, Rect, Sense, Stroke, StrokeKind, TextureHandle, Ui, Vec2, vec2,
+};
+use vino_ui::{theme, widgets};
 
 use crate::constants::REACTION_BUTTONS;
 use crate::dbus_client::{CmdTx, GuiCommand};
-use crate::widgets::{EffectCard, plain_row, section_label};
+use crate::pages::effect_section;
+use crate::state::ReactionsState;
 
-/// Widgets the state-sync layer keeps in sync with the daemon.
-pub struct Widgets {
-    pub card: EffectCard,
-}
+const EMOJI_BTN_SIZE: Vec2 = vec2(52.0, 44.0);
+const EMOJI_ICON_SIZE: f32 = 26.0;
 
-pub fn build(cmd_tx: &CmdTx) -> Widgets {
-    let card = {
-        let cmd_tx = cmd_tx.clone();
-        EffectCard::new("Gesture Reactions", "face-smile-symbolic", move |on| {
-            let _ = cmd_tx.send(GuiCommand::SetEnabled {
-                id: "reactions".into(),
-                on,
+pub fn show(
+    ui: &mut Ui,
+    state: &mut ReactionsState,
+    cmd_tx: &CmdTx,
+    emoji_textures: &HashMap<&'static str, TextureHandle>,
+) {
+    let summary = state.summary();
+    let mut on = state.enabled;
+    let mut expanded = state.expanded;
+
+    let toggled = effect_section(
+        ui,
+        "Gesture Reactions",
+        summary,
+        &mut on,
+        &mut expanded,
+        |ui| {
+            let p = theme::palette(ui.ctx());
+            widgets::group_section(ui, |ui| {
+                widgets::small(ui, "Send now");
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                    for reaction in REACTION_BUTTONS {
+                        let (rect, resp) = ui.allocate_exact_size(EMOJI_BTN_SIZE, Sense::click());
+                        if ui.is_rect_visible(rect) {
+                            let painter = ui.painter();
+                            let radius = CornerRadius::same(8);
+                            let fill = if resp.is_pointer_button_down_on() {
+                                p.pressed
+                            } else if resp.hovered() {
+                                p.tint
+                            } else {
+                                p.field
+                            };
+                            painter.rect_filled(rect, radius, fill);
+                            let stroke = if resp.has_focus() {
+                                Stroke::new(2.0, p.accent)
+                            } else {
+                                Stroke::new(1.0, p.rule_strong)
+                            };
+                            painter.rect_stroke(rect, radius, stroke, StrokeKind::Inside);
+
+                            if let Some(tex) = emoji_textures.get(reaction.id) {
+                                let icon_rect = Rect::from_center_size(
+                                    rect.center(),
+                                    Vec2::splat(EMOJI_ICON_SIZE),
+                                );
+                                let mut mesh = egui::Mesh::with_texture(tex.id());
+                                mesh.add_rect_with_uv(
+                                    icon_rect,
+                                    Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                                    Color32::WHITE,
+                                );
+                                painter.add(egui::Shape::mesh(mesh));
+                            }
+                        }
+                        resp.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::WidgetType::Button,
+                                true,
+                                reaction.tooltip,
+                            )
+                        });
+                        if resp.on_hover_text(reaction.tooltip).clicked() {
+                            let _ = cmd_tx.send(GuiCommand::TriggerReaction {
+                                id: reaction.id.into(),
+                            });
+                        }
+                    }
+                });
             });
-        })
-    };
+        },
+    );
 
-    let emoji_flow = gtk::FlowBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .homogeneous(true)
-        .min_children_per_line(2)
-        .max_children_per_line(5)
-        .row_spacing(8)
-        .column_spacing(8)
-        .build();
-    for reaction in REACTION_BUTTONS {
-        let button = gtk::Button::builder()
-            .label(reaction.glyph)
-            .tooltip_text(reaction.tooltip)
-            .css_classes(["oe-emoji-btn"])
-            .build();
-        button.update_property(&[gtk::accessible::Property::Label(reaction.tooltip)]);
-        let cmd_tx = cmd_tx.clone();
-        let id = reaction.id.to_string();
-        button.connect_clicked(move |_| {
-            let _ = cmd_tx.send(GuiCommand::TriggerReaction { id: id.clone() });
-        });
-        emoji_flow.append(&button);
-    }
-
-    let body = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(8)
-        .build();
-    body.append(&section_label("Send Now"));
-    body.append(&emoji_flow);
-    card.add_row(&plain_row(&body));
-
-    let widgets = Widgets { card };
-    widgets.apply_on(false);
-    widgets
-}
-
-impl Widgets {
-    pub fn apply(&self, params: &VariantMap) {
-        if let Some(on) = params.get("enabled").and_then(value_as_bool) {
-            self.apply_on(on);
-        }
-    }
-
-    fn apply_on(&self, on: bool) {
-        self.card.set_on(on);
-        self.card
-            .set_summary(if on { "Gestures on" } else { "Gestures off" });
-    }
-}
-
-#[cfg(test)]
-mod widget_tests {
-    use super::*;
-    use crate::gtk_test::{channel_pair, run};
-
-    #[test]
-    fn the_card_is_named_gesture_reactions_and_updates_its_summary() {
-        run(|| {
-            let (tx, _rx) = channel_pair();
-            let widgets = build(&tx);
-            let expander = widgets
-                .card
-                .list
-                .first_child()
-                .unwrap()
-                .downcast::<adw::ExpanderRow>()
-                .unwrap();
-            assert_eq!(expander.title(), "Gesture Reactions");
-            assert_eq!(expander.subtitle(), "Gestures off");
-            assert!(!widgets.card.is_on());
-
-            let on: VariantMap = [("enabled".to_string(), shared::dbus::bool_value(true))].into();
-            widgets.apply(&on);
-            assert!(widgets.card.is_on());
-            assert_eq!(expander.subtitle(), "Gestures on");
+    state.expanded = expanded;
+    if toggled {
+        state.enabled = on;
+        let _ = cmd_tx.send(GuiCommand::SetEnabled {
+            id: "reactions".into(),
+            on,
         });
     }
 }

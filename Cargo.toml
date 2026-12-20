@@ -7,7 +7,7 @@ version = "0.1.4"
 edition = "2024"
 license = "GPL-3.0-or-later"
 authors = ["Aryan <hello@funinkina.co.in>", "karanshukla"]
-rust-version = "1.92"
+rust-version = "1.95"
 
 [workspace.dependencies]
 anyhow = "1.0"

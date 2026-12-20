@@ -21,14 +21,18 @@ tokio.workspace = true
 zbus.workspace = true
 futures-util.workspace = true
 
-async-channel = "2"
-
-gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
-adw = { package = "libadwaita", version = "0.9", features = ["v1_7"] }
+vino_ui = { package = "vino-user-interface", version = "0.7.3", features = [
+    "eframe",
+    "eframe-clipboard",
+] }
 gstreamer.workspace = true
+gstreamer-app.workspace = true
+gstreamer-video.workspace = true
+image.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
+vino_ui = { package = "vino-user-interface", version = "0.7.3", features = ["kittest"] }
 
 [build-dependencies]
 zbus = { version = "6", features = ["tokio"] }

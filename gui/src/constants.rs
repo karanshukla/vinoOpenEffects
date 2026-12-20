@@ -1,5 +1,5 @@
-//! Static lookup tables shared across the effect cards: app id, toggle-group
-//! option lists and built-in presets.
+//! Static lookup tables shared across the effect controls: app id,
+//! option lists, built-in presets, and bundled emoji artwork.
 
 pub const APP_ID: &str = "io.github.karanshukla.vinoopeneffects";
 
@@ -8,7 +8,7 @@ pub const APP_ID: &str = "io.github.karanshukla.vinoopeneffects";
 pub const VCAM_NODE_NAME: &str = "vinoopeneffects";
 
 /// Center Stage framing levels (stored value, display label). "Off" is the
-/// card's switch, so it is not a framing choice here.
+/// effect's switch, so it is not a framing choice here.
 pub const FRAMING_LEVELS: &[(&str, &str)] = &[
     ("subtle", "Subtle"),
     ("normal", "Normal"),
@@ -18,15 +18,14 @@ pub const FRAMING_LEVELS: &[(&str, &str)] = &[
 /// Center Stage tracking mode (stored value, display label).
 pub const FRAMING_MODES: &[(&str, &str)] = &[("single", "One Face"), ("group", "Whole Group")];
 
-/// Background card modes, mapped onto the `portrait_blur` / `bg_replace`
-/// enable flags. The card's switch is "off".
+/// Background modes, mapped onto the `portrait_blur` / `bg_replace`
+/// enable flags. The effect's switch is "off".
 pub const BG_BLUR: &str = "blur";
 pub const BG_REPLACE: &str = "replace";
 pub const BG_MODES: &[(&str, &str)] = &[(BG_BLUR, "Blur"), (BG_REPLACE, "Replace")];
 
-/// Blur strength buckets: toggle name (the stored `portrait_blur.strength`
-/// value as a string) and display label.
-pub const BLUR_LEVELS: &[(&str, &str)] = &[("33", "Low"), ("66", "Medium"), ("100", "High")];
+/// Blur strength buckets: stored `portrait_blur.strength` value and label.
+pub const BLUR_LEVELS: &[(u32, &str)] = &[(33, "Low"), (66, "Medium"), (100, "High")];
 
 /// Built-in solid-color backgrounds (label, `#RRGGBB`).
 pub const BG_PRESETS: &[(&str, &str)] = &[
@@ -39,7 +38,7 @@ pub const BG_PRESETS: &[(&str, &str)] = &[
 ];
 
 /// A built-in image background. `bg_replace.background` stores a path, so
-/// `pages::background::ensure_preset_images` writes it to the data dir first.
+/// `state::ensure_preset_images` writes it to the data dir first.
 pub struct BuiltinImage {
     pub label: &'static str,
     /// File name in the data dir.
@@ -75,61 +74,62 @@ pub const BG_IMAGE_PRESETS: &[BuiltinImage] = &[
 pub struct ReactionButton {
     /// A `shared::dbus::REACTION_IDS` id.
     pub id: &'static str,
-    pub glyph: &'static str,
     pub tooltip: &'static str,
+    /// Bundled Noto Emoji PNG, matching the video overlay artwork.
+    pub png: &'static [u8],
 }
 
 /// In `REACTION_IDS` order (pinned by `tests::one_reaction_button_per_id_in_order`).
 pub const REACTION_BUTTONS: &[ReactionButton] = &[
     ReactionButton {
         id: "heart",
-        glyph: "\u{1F496}",
         tooltip: "Heart",
+        png: include_bytes!("../../core/assets/emoji/emoji_u1f496.png"),
     },
     ReactionButton {
         id: "thumbs_up",
-        glyph: "\u{1F44D}",
         tooltip: "Thumbs Up",
+        png: include_bytes!("../../core/assets/emoji/emoji_u1f44d.png"),
     },
     ReactionButton {
         id: "thumbs_down",
-        glyph: "\u{1F44E}",
         tooltip: "Thumbs Down",
+        png: include_bytes!("../../core/assets/emoji/emoji_u1f44e.png"),
     },
     ReactionButton {
         id: "tada",
-        glyph: "\u{1F389}",
         tooltip: "Celebrate",
+        png: include_bytes!("../../core/assets/emoji/emoji_u1f389.png"),
     },
     ReactionButton {
         id: "clap",
-        glyph: "\u{1F44F}",
         tooltip: "Applause",
+        png: include_bytes!("../../core/assets/emoji/emoji_u1f44f.png"),
     },
     ReactionButton {
         id: "wave",
-        glyph: "\u{1F44B}",
         tooltip: "Wave",
+        png: include_bytes!("../../core/assets/emoji/emoji_u1f44b.png"),
     },
     ReactionButton {
         id: "joy",
-        glyph: "\u{1F602}",
         tooltip: "Laughing",
+        png: include_bytes!("../../core/assets/emoji/emoji_u1f602.png"),
     },
     ReactionButton {
         id: "open_mouth",
-        glyph: "\u{1F62E}",
         tooltip: "Wow",
+        png: include_bytes!("../../core/assets/emoji/emoji_u1f62e.png"),
     },
     ReactionButton {
         id: "cry",
-        glyph: "\u{1F622}",
         tooltip: "Crying",
+        png: include_bytes!("../../core/assets/emoji/emoji_u1f622.png"),
     },
     ReactionButton {
         id: "thinking",
-        glyph: "\u{1F914}",
         tooltip: "Thinking",
+        png: include_bytes!("../../core/assets/emoji/emoji_u1f914.png"),
     },
 ];
 
@@ -137,7 +137,6 @@ pub const REACTION_BUTTONS: &[ReactionButton] = &[
 pub struct BundledModel {
     pub id: &'static str,
     pub name: &'static str,
-    /// Pango markup.
     pub purpose: &'static str,
 }
 
@@ -145,7 +144,7 @@ pub const BUNDLED_MODELS: &[BundledModel] = &[
     BundledModel {
         id: "selfie_segmentation",
         name: "MediaPipe Selfie Segmentation",
-        purpose: "Portrait blur &amp; background replace",
+        purpose: "Portrait blur & background replace",
     },
     BundledModel {
         id: "yunet",

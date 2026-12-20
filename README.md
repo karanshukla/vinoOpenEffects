@@ -21,7 +21,6 @@ Everything runs locally, and the physical webcam only opens while an app is acti
 ## Requirements
 
 - Wayland, PipeWire, and WirePlumber (`x86_64`)
-- libadwaita 1.7+ for the GUI (or `--no-gui` for daemon and CLI only)
 - Python 3.11+ and `curl` for model downloads
 
 See [docs/install.md](docs/install.md) for distro-specific package notes.

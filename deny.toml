@@ -3,7 +3,14 @@ all-features = false
 
 [advisories]
 version = 2
-ignore = []
+ignore = [
+    # zbus_names, zvariant, zvariant_derive: merged into zbus 6, so the
+    # standalone crates are flagged unmaintained. Reached only through
+    # eframe's accesskit_unix -> zbus 5 (same ignore as vinoUserInterface).
+    { id = "RUSTSEC-2026-0370", reason = "merged into zbus 6; pulled in by eframe's accesskit_unix" },
+    { id = "RUSTSEC-2026-0371", reason = "merged into zbus 6; pulled in by eframe's accesskit_unix" },
+    { id = "RUSTSEC-2026-0372", reason = "merged into zbus 6; pulled in by eframe's accesskit_unix" },
+]
 
 [licenses]
 version = 2
@@ -20,6 +27,8 @@ allow = [
     "LGPL-2.1-or-later",
     "0BSD",
     "CDLA-Permissive-2.0",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
 ]
 
 [bans]

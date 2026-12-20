@@ -55,11 +55,7 @@ jobs:
       - run: rustup toolchain install stable --profile minimal
       - *apt
       - *cache
-      - name: Install a headless X server for the GUI widget tests
-        run: sudo apt-get install -y --no-install-recommends xvfb xauth
-      - run: xvfb-run -a cargo test --workspace
-        env:
-          VINOOPENEFFECTS_REQUIRE_DISPLAY: "1"
+      - run: cargo test --workspace
 
   # Every `tests::name` a comment cites is a real #[test] fn
   # (docs/comment-style.md). Also part of `cargo test`; its own job so a
@@ -97,6 +93,10 @@ jobs:
               echo "$client must depend on shared only, not core or daemon"; exit 1
             fi
           done
+          if cargo tree -p vinoopeneffects -e normal --prefix none \
+              | grep -E "^(gtk4|libadwaita) "; then
+            echo "GUI must use VinoUI, not GTK4/libadwaita"; exit 1
+          fi
       - run: cargo test -p vinoopeneffects-core
 
   coverage:
@@ -115,11 +115,7 @@ jobs:
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-llvm-cov
-      - name: Install a headless X server for the GUI widget tests
-        run: sudo apt-get install -y --no-install-recommends xvfb xauth
-      - run: xvfb-run -a cargo llvm-cov --workspace --no-report
-        env:
-          VINOOPENEFFECTS_REQUIRE_DISPLAY: "1"
+      - run: cargo llvm-cov --workspace --no-report
       - name: Coverage summary
         run: |
           {
@@ -164,11 +160,11 @@ jobs:
         with:
           persist-credentials: false
       # Keep in sync with rust-version in Cargo.toml.
-      - run: rustup toolchain install 1.92 --profile minimal
+      - run: rustup toolchain install 1.95 --profile minimal
       - *apt
       - *cache
       # Builds the tests too, so a newer API used only in tests or a dev-dependency fails here.
-      - run: cargo +1.92 test --workspace --no-run
+      - run: cargo +1.95 test --workspace --no-run
 
   install:
     runs-on: ubuntu-26.04
@@ -286,7 +282,7 @@ jobs:
           dnf install -y --setopt=install_weak_deps=False \
             rust cargo gcc pkgconf-pkg-config clang-devel git \
             gstreamer1-devel gstreamer1-plugins-base-devel gstreamer1-plugins-bad-free-devel \
-            gtk4-devel libadwaita-devel pipewire-devel \
+            pipewire-devel \
             gstreamer1-plugins-base gstreamer1-plugins-good
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
