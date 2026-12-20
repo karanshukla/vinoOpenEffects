@@ -57,7 +57,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, cmd_tx: &CmdTx) -> PrefsActions {
 fn show_camera_group(ui: &mut Ui, state: &mut AppState, cmd_tx: &CmdTx) {
     widgets::group_label(ui, "Camera");
     widgets::group(ui, |ui| {
-        Row::new("Source").show(ui, |ui, _| {
+        Row::new("Source").show(ui, |ui, named| {
             let selected_label = state
                 .cameras
                 .iter()
@@ -66,9 +66,8 @@ fn show_camera_group(ui: &mut Ui, state: &mut AppState, cmd_tx: &CmdTx) {
                 .map(|c| c.name.clone())
                 .unwrap_or_else(|| "No cameras found".into());
             ui.add_enabled_ui(!state.cameras.is_empty(), |ui| {
-                widgets::combo(ui, "prefs-camera-source", selected_label, 210.0).show_ui(
-                    ui,
-                    |ui| {
+                let resp = widgets::combo(ui, "prefs-camera-source", selected_label, 210.0)
+                    .show_ui(ui, |ui| {
                         for cam in &state.cameras {
                             let is_active = cam.id == state.active_camera;
                             if ui.selectable_label(is_active, &cam.name).clicked() && !is_active {
@@ -77,8 +76,8 @@ fn show_camera_group(ui: &mut Ui, state: &mut AppState, cmd_tx: &CmdTx) {
                                     cmd_tx.send(GuiCommand::SelectCamera { id: cam.id.clone() });
                             }
                         }
-                    },
-                );
+                    });
+                named(resp.response);
             });
         });
 
