@@ -74,11 +74,7 @@ pub fn show(
                             }
                         }
                         resp.widget_info(|| {
-                            egui::WidgetInfo::labeled(
-                                egui::WidgetType::Button,
-                                true,
-                                reaction.tooltip,
-                            )
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, reaction.tooltip)
                         });
                         if resp.on_hover_text(reaction.tooltip).clicked() {
                             let _ = cmd_tx.send(GuiCommand::TriggerReaction {

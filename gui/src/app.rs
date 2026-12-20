@@ -541,7 +541,7 @@ impl VinoOpenEffectsApp {
                     ui.horizontal(|ui| {
                         logo::open_effects(ui, 22.0);
                         ui.add_space(8.0);
-                        widgets::window_title(ui, "vinoOpenEffects");
+                        widgets::window_title(ui, "vinoOpenEffects", colors.text);
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if self.app_title_bar {
                                 window::controls(ui);
@@ -566,7 +566,7 @@ impl VinoOpenEffectsApp {
                 });
         }
 
-        let top_pad = if use_sidebar && self.app_title_bar {
+        let top_pad: f32 = if use_sidebar && self.app_title_bar {
             8.0
         } else {
             16.0

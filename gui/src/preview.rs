@@ -35,7 +35,7 @@ pub(crate) const PILL_BG: [u8; 4] = [14, 14, 17, 178];
 pub(crate) const PILL_HOVER: [u8; 4] = [30, 30, 36, 204];
 pub(crate) const PILL_COMPARING: [u8; 4] = [60, 60, 70, 230];
 pub(crate) const PILL_TEXT: Color32 = Color32::from_rgb(0xf2, 0xf2, 0xf5);
-const PILL_BORDER: Color32 = Color32::from_rgba_unmultiplied(255, 255, 255, 42);
+const PILL_BORDER: Color32 = Color32::from_white_alpha(42);
 
 #[derive(Default)]
 struct FrameSlot {
@@ -260,7 +260,7 @@ impl PreviewPlayer {
                     let info =
                         gst_video::VideoInfo::from_caps(caps).map_err(|_| gst::FlowError::Error)?;
                     let buffer = sample.buffer().ok_or(gst::FlowError::Error)?;
-                    let frame = gst_video::VideoFrameRef::from_buffer_readable(buffer, &info)
+                    let frame = gst_video::VideoFrameRef::from_buffer_ref_readable(buffer, &info)
                         .map_err(|_| gst::FlowError::Error)?;
 
                     let width = frame.width() as usize;
@@ -312,7 +312,7 @@ impl PreviewPlayer {
         if self.has_frames
             && let Some(tex) = &self.texture
         {
-            let uv = cover_uv_rect(tex.size(), rect);
+            let uv = cover_uv_rect(tex.resolution(), rect);
             let mut mesh = egui::Mesh::with_texture(tex.id());
             mesh.add_rect_with_uv(rect, uv, Color32::WHITE);
             painter.add(egui::Shape::mesh(mesh));
@@ -323,9 +323,9 @@ impl PreviewPlayer {
         painter.rect_stroke(rect, radius, Stroke::new(1.0, p.rule), StrokeKind::Inside);
 
         // Allocate an accessible region for the preview itself.
-        let preview_resp = ui.interact(rect, ui.id().with("camera-preview"), Sense::hover());
+        let preview_resp = ui.interact(rect, ui.scope_id().with("camera-preview"), Sense::hover());
         preview_resp.widget_info(|| {
-            let mut info = egui::WidgetInfo::new(egui::WidgetType::Image);
+            let mut info = egui::WidgetInfo::new(egui::Role::Image);
             info.label = Some("Camera preview".into());
             info
         });
@@ -465,7 +465,7 @@ fn camera_picker(ui: &mut Ui, state: &mut AppState, cmd_tx: &CmdTx, narrow: bool
     let width = if narrow { 160.0 } else { 210.0 };
     ui.add_enabled_ui(!state.cameras.is_empty(), |ui| {
         let resp =
-            widgets::combo(ui, "preview-camera-picker", selected_label, width).show(ui, |ui| {
+            widgets::combo(ui, "preview-camera-picker", selected_label, width).show_ui(ui, |ui| {
                 for cam in &state.cameras {
                     let is_active = cam.id == state.active_camera;
                     if ui.option(is_active, &cam.name) && !is_active {
@@ -474,7 +474,7 @@ fn camera_picker(ui: &mut Ui, state: &mut AppState, cmd_tx: &CmdTx, narrow: bool
                     }
                 }
             });
-        resp.on_hover_text("Camera");
+        resp.response.on_hover_text("Camera");
     });
 }
 
@@ -506,7 +506,7 @@ fn live_pill(ui: &mut Ui, text: &str, dot_color: Color32) {
             PILL_TEXT,
         );
     }
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
     a11y::live(&resp);
 }
 
@@ -591,7 +591,7 @@ fn pill_button(
             text_color,
         );
     }
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     resp.on_hover_text(tooltip)
 }
 

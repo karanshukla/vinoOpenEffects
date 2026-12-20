@@ -138,7 +138,7 @@ fn show_images_section(
                     let painter = ui.painter();
                     let radius = CornerRadius::same(8);
                     if let Some(tex) = preset_textures.get(label) {
-                        let uv = crate::preview::cover_uv_rect(tex.size(), rect);
+                        let uv = crate::preview::cover_uv_rect(tex.resolution(), rect);
                         let mut mesh = egui::Mesh::with_texture(tex.id());
                         mesh.add_rect_with_uv(rect, uv, Color32::WHITE);
                         painter.add(egui::Shape::mesh(mesh));
@@ -154,7 +154,7 @@ fn show_images_section(
                 }
                 resp.widget_info(|| {
                     egui::WidgetInfo::selected(
-                        egui::WidgetType::RadioButton,
+                        egui::Role::RadioButton,
                         ui.is_enabled(),
                         selected,
                         *label,
@@ -188,7 +188,7 @@ fn show_images_section(
                 icons::paint(painter, icon_rect, Icon::Plus, p.text);
             }
             resp.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "Choose image")
+                egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Choose image")
             });
             if resp.on_hover_text("Choose image…").clicked() {
                 *on_pick_image = true;
@@ -233,7 +233,7 @@ fn show_colors_section(ui: &mut Ui, state: &mut BackgroundState, cmd_tx: &CmdTx)
                 }
                 resp.widget_info(|| {
                     egui::WidgetInfo::selected(
-                        egui::WidgetType::RadioButton,
+                        egui::Role::RadioButton,
                         ui.is_enabled(),
                         selected,
                         *label,
@@ -276,7 +276,7 @@ fn show_colors_section(ui: &mut Ui, state: &mut BackgroundState, cmd_tx: &CmdTx)
                 a11y::decorative(ui, resp.id.with("plus"));
             }
             resp.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "Custom color")
+                egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Custom color")
             });
             if resp.on_hover_text("Custom color…").clicked() {
                 state.custom_color_open = !state.custom_color_open;

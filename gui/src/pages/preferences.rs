@@ -66,15 +66,19 @@ fn show_camera_group(ui: &mut Ui, state: &mut AppState, cmd_tx: &CmdTx) {
                 .map(|c| c.name.clone())
                 .unwrap_or_else(|| "No cameras found".into());
             ui.add_enabled_ui(!state.cameras.is_empty(), |ui| {
-                widgets::combo(ui, "prefs-camera-source", selected_label, 210.0).show(ui, |ui| {
-                    for cam in &state.cameras {
-                        let is_active = cam.id == state.active_camera;
-                        if ui.option(is_active, &cam.name) && !is_active {
-                            state.active_camera = cam.id.clone();
-                            let _ = cmd_tx.send(GuiCommand::SelectCamera { id: cam.id.clone() });
+                widgets::combo(ui, "prefs-camera-source", selected_label, 210.0).show_ui(
+                    ui,
+                    |ui| {
+                        for cam in &state.cameras {
+                            let is_active = cam.id == state.active_camera;
+                            if ui.option(is_active, &cam.name) && !is_active {
+                                state.active_camera = cam.id.clone();
+                                let _ =
+                                    cmd_tx.send(GuiCommand::SelectCamera { id: cam.id.clone() });
+                            }
                         }
-                    }
-                });
+                    },
+                );
             });
         });
 

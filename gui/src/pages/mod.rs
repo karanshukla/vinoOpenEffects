@@ -6,7 +6,7 @@ pub mod preferences;
 pub mod reactions;
 pub mod studio_light;
 
-use vino_ui::eframe::egui::{self, Ui};
+use vino_ui::eframe::egui::Ui;
 use vino_ui::{ButtonKind, Icon, Row, widgets};
 
 /// An expandable effect group: a header row with the effect's switch and an
