@@ -71,7 +71,7 @@ fn show_camera_group(ui: &mut Ui, state: &mut AppState, cmd_tx: &CmdTx) {
                     |ui| {
                         for cam in &state.cameras {
                             let is_active = cam.id == state.active_camera;
-                            if ui.option(is_active, &cam.name) && !is_active {
+                            if ui.selectable_label(is_active, &cam.name).clicked() && !is_active {
                                 state.active_camera = cam.id.clone();
                                 let _ =
                                     cmd_tx.send(GuiCommand::SelectCamera { id: cam.id.clone() });

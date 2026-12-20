@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use gst::prelude::*;
+use gst_video::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
@@ -35,7 +36,7 @@ pub(crate) const PILL_BG: [u8; 4] = [14, 14, 17, 178];
 pub(crate) const PILL_HOVER: [u8; 4] = [30, 30, 36, 204];
 pub(crate) const PILL_COMPARING: [u8; 4] = [60, 60, 70, 230];
 pub(crate) const PILL_TEXT: Color32 = Color32::from_rgb(0xf2, 0xf2, 0xf5);
-const PILL_BORDER: Color32 = Color32::from_white_alpha(42);
+const PILL_BORDER: Color32 = Color32::from_rgba_premultiplied(42, 42, 42, 42);
 
 #[derive(Default)]
 struct FrameSlot {
@@ -468,7 +469,7 @@ fn camera_picker(ui: &mut Ui, state: &mut AppState, cmd_tx: &CmdTx, narrow: bool
             widgets::combo(ui, "preview-camera-picker", selected_label, width).show_ui(ui, |ui| {
                 for cam in &state.cameras {
                     let is_active = cam.id == state.active_camera;
-                    if ui.option(is_active, &cam.name) && !is_active {
+                    if ui.selectable_label(is_active, &cam.name).clicked() && !is_active {
                         state.active_camera = cam.id.clone();
                         let _ = cmd_tx.send(GuiCommand::SelectCamera { id: cam.id.clone() });
                     }
