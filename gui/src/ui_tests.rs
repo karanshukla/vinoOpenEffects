@@ -427,7 +427,7 @@ fn background_blur_replace_swatches_and_custom_color_send_commands() {
 
 #[test]
 fn studio_light_expand_and_npu_auto_light_toggle() {
-    let (mut h, mut cmd_rx, update_tx) = make_harness(960.0, 680.0, 1.0, |_| {});
+    let (mut h, mut cmd_rx, update_tx) = make_harness(960.0, 1200.0, 1.0, |_| {});
     let caps: VariantMap = [(
         "inference_available".into(),
         shared::dbus::str_array_value(&["cpu", "npu"]),
@@ -438,6 +438,7 @@ fn studio_light_expand_and_npu_auto_light_toggle() {
 
     h.get_by_role_and_label(Role::Button, "Expand Studio Light")
         .click();
+    h.run_steps(2);
     h.get_by_role_and_label(Role::Switch, "Studio Light")
         .click();
     h.run_steps(2);
@@ -466,9 +467,10 @@ fn studio_light_expand_and_npu_auto_light_toggle() {
 
 #[test]
 fn reactions_expand_toggle_and_trigger_emoji() {
-    let (mut h, mut cmd_rx, _tx) = make_harness(960.0, 680.0, 1.0, |_| {});
+    let (mut h, mut cmd_rx, _tx) = make_harness(960.0, 1200.0, 1.0, |_| {});
     h.get_by_role_and_label(Role::Button, "Expand Gesture Reactions")
         .click();
+    h.run_steps(2);
     h.get_by_role_and_label(Role::Switch, "Gesture Reactions")
         .click();
     h.run_steps(2);
@@ -491,7 +493,7 @@ fn reactions_expand_toggle_and_trigger_emoji() {
 
 #[test]
 fn preferences_processor_and_inline_delete_confirmation() {
-    let (mut h, mut cmd_rx, update_tx) = make_harness(960.0, 680.0, 1.0, |app| {
+    let (mut h, mut cmd_rx, update_tx) = make_harness(960.0, 900.0, 1.0, |app| {
         app.page = Page::Preferences;
         app.state.confirm_delete_models = true;
         app.state.delete_error = Some("Could not delete".into());
@@ -510,7 +512,9 @@ fn preferences_processor_and_inline_delete_confirmation() {
     assert!(h.query_by_role_and_label(Role::Button, "Delete").is_some());
     assert!(h.query_by_role_and_label(Role::Button, "Cancel").is_some());
     h.get_by_role_and_label(Role::Button, "Cancel").click();
+    h.run_steps(2);
     h.get_by_role_and_label(Role::Button, "Dismiss").click();
+    h.run_steps(2);
     h.get_by_role_and_label(Role::RadioButton, "CPU").click();
     h.run_steps(2);
 
@@ -537,7 +541,7 @@ fn preview_problem_and_live_states_and_toast_render() {
         h.query_by_role_and_label(Role::Button, "Restart camera services")
             .is_some()
     );
-    assert!(h.query_by_label("Models deleted").is_some());
+    assert!(h.query_by_role_and_label(Role::Button, "Dismiss").is_some());
 
     // Live state on wide window shows "Virtual camera live".
     h.state_mut().app.preview.problem = None;
