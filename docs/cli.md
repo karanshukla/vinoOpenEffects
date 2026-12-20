@@ -63,7 +63,7 @@ vinoopeneffects-ctl doctor          # human-readable
 vinoopeneffects-ctl doctor --json   # JSON output
 ```
 
-Checks daemon reachability, D-Bus activation and systemd unit status, ONNX Runtime and OpenVINO EP availability, `/dev/accel` NPU nodes, model SHA-256 verification, V4L2 camera classes (`RGB`, `IR`, `meta`), PipeWire virtual camera node, GUI GStreamer plugins and GTK/libadwaita versions, and `state.toml` syntax/keys. Exits `1` if any check fails and `0` otherwise.
+Checks daemon reachability, D-Bus activation and systemd unit status, ONNX Runtime and OpenVINO EP availability, `/dev/accel` NPU nodes, model SHA-256 verification, V4L2 camera classes (`RGB`, `IR`, `meta`), PipeWire virtual camera node, GUI GStreamer preview plugins (`appsink` and `pipewiresrc`), and `state.toml` syntax/keys. Exits `1` if any check fails and `0` otherwise.
 
 ## Effects overview
 

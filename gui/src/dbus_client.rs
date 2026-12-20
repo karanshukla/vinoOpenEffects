@@ -1,7 +1,8 @@
-//! The D-Bus client, on its own tokio runtime (GTK's main loop is glib's).
-//! Commands go to it over an mpsc channel; updates come back over an
-//! `async_channel` the GTK side drains.
+//! The D-Bus client, on its own tokio runtime. Commands go to it over a tokio
+//! mpsc channel; updates come back over a standard mpsc channel and wake the
+//! egui repaint loop via `wake`.
 
+use std::sync::{Arc, mpsc as std_mpsc};
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -16,6 +17,7 @@ mod proxies {
 use proxies::{Daemon1Proxy, Devices1Proxy, Effects1Proxy};
 
 pub type CmdTx = mpsc::UnboundedSender<GuiCommand>;
+pub type WakeFn = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Debug)]
 pub enum GuiCommand {
@@ -49,8 +51,8 @@ pub enum GuiCommand {
     QuitDaemon,
 }
 
-/// A physical camera as shown in the Camera page picker.
-#[derive(Debug, Clone)]
+/// A physical camera as shown in the camera picker.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CameraInfo {
     pub id: String,
     pub name: String,
@@ -80,28 +82,36 @@ pub enum UiUpdate {
     DaemonQuit,
 }
 
+fn send_update(update_tx: &std_mpsc::Sender<UiUpdate>, wake: &WakeFn, update: UiUpdate) {
+    if update_tx.send(update).is_ok() {
+        wake();
+    }
+}
+
 /// Spawn the D-Bus client on its own thread with its own tokio runtime.
 pub fn spawn(
     cmd_rx: mpsc::UnboundedReceiver<GuiCommand>,
-    update_tx: async_channel::Sender<UiUpdate>,
+    update_tx: std_mpsc::Sender<UiUpdate>,
+    wake: WakeFn,
 ) {
     std::thread::spawn(move || {
         let rt = tokio::runtime::Runtime::new().expect("create tokio runtime");
-        rt.block_on(run(cmd_rx, update_tx));
+        rt.block_on(run(cmd_rx, update_tx, wake));
     });
 }
 
 async fn run(
     mut cmd_rx: mpsc::UnboundedReceiver<GuiCommand>,
-    update_tx: async_channel::Sender<UiUpdate>,
+    update_tx: std_mpsc::Sender<UiUpdate>,
+    wake: WakeFn,
 ) {
     loop {
-        match run_once(&mut cmd_rx, &update_tx).await {
+        match run_once(&mut cmd_rx, &update_tx, &wake).await {
             // Reconnecting would D-Bus-activate the daemon we just asked to quit.
             Ok(()) => break,
             Err(err) => {
                 tracing::warn!(%err, "lost connection to vinoopeneffects-daemon, retrying");
-                let _ = update_tx.send(UiUpdate::Disconnected).await;
+                send_update(&update_tx, &wake, UiUpdate::Disconnected);
                 tokio::time::sleep(Duration::from_secs(2)).await;
             }
         }
@@ -114,7 +124,8 @@ async fn handle_command(
     effects: &Effects1Proxy<'_>,
     daemon: &Daemon1Proxy<'_>,
     devices: &Devices1Proxy<'_>,
-    update_tx: &async_channel::Sender<UiUpdate>,
+    update_tx: &std_mpsc::Sender<UiUpdate>,
+    wake: &WakeFn,
 ) -> bool {
     // Logged, not propagated: a reconnect would re-snapshot and visibly reset the controls.
     match cmd {
@@ -163,7 +174,7 @@ async fn handle_command(
             if let Err(err) = daemon.quit().await {
                 tracing::warn!(%err, "Quit failed (daemon may already be gone)");
             }
-            update_tx.send(UiUpdate::DaemonQuit).await.ok();
+            send_update(update_tx, wake, UiUpdate::DaemonQuit);
             return true;
         }
         None => return true,
@@ -173,27 +184,27 @@ async fn handle_command(
 
 async fn run_once(
     cmd_rx: &mut mpsc::UnboundedReceiver<GuiCommand>,
-    update_tx: &async_channel::Sender<UiUpdate>,
+    update_tx: &std_mpsc::Sender<UiUpdate>,
+    wake: &WakeFn,
 ) -> anyhow::Result<()> {
     let conn = zbus::Connection::session().await?;
     let effects = Effects1Proxy::new(&conn).await?;
     let daemon = Daemon1Proxy::new(&conn).await?;
     let devices = Devices1Proxy::new(&conn).await?;
 
-    update_tx
-        .send(UiUpdate::AllState(effects.get_all_state().await?))
-        .await
-        .ok();
-    update_tx
-        .send(UiUpdate::Bypass(effects.get_bypass().await?))
-        .await
-        .ok();
-    update_tx
-        .send(UiUpdate::Status(daemon.status().await?))
-        .await
-        .ok();
-    push_capabilities(&daemon, update_tx).await;
-    push_cameras(&devices, update_tx).await;
+    send_update(
+        update_tx,
+        wake,
+        UiUpdate::AllState(effects.get_all_state().await?),
+    );
+    send_update(
+        update_tx,
+        wake,
+        UiUpdate::Bypass(effects.get_bypass().await?),
+    );
+    send_update(update_tx, wake, UiUpdate::Status(daemon.status().await?));
+    push_capabilities(&daemon, update_tx, wake).await;
+    push_cameras(&devices, update_tx, wake).await;
 
     let mut effect_changed = effects.receive_effect_changed().await?;
     let mut bypass_changed = effects.receive_bypass_changed().await?;
@@ -205,7 +216,7 @@ async fn run_once(
     loop {
         tokio::select! {
             cmd = cmd_rx.recv() => {
-                if handle_command(cmd, &effects, &daemon, &devices, update_tx).await {
+                if handle_command(cmd, &effects, &daemon, &devices, update_tx, wake).await {
                     return Ok(());
                 }
             }
@@ -219,66 +230,73 @@ async fn run_once(
                     .into_iter()
                     .map(|(k, v)| Ok((k.to_string(), OwnedVariant::try_from(v)?)))
                     .collect::<anyhow::Result<_>>()?;
-                update_tx
-                    .send(UiUpdate::EffectChanged { id: args.id.to_string(), params })
-                    .await
-                    .ok();
+                send_update(
+                    update_tx,
+                    wake,
+                    UiUpdate::EffectChanged { id: args.id.to_string(), params },
+                );
             }
             signal = bypass_changed.next() => {
                 let Some(signal) = signal else {
                     return Err(anyhow::anyhow!("BypassChanged signal stream closed"));
                 };
                 let args = signal.args()?;
-                update_tx.send(UiUpdate::Bypass(args.on)).await.ok();
+                send_update(update_tx, wake, UiUpdate::Bypass(args.on));
             }
             signal = status_changed.next() => {
                 let Some(signal) = signal else {
                     return Err(anyhow::anyhow!("StatusChanged signal stream closed"));
                 };
                 let args = signal.args()?;
-                update_tx
-                    .send(UiUpdate::Status(args.new_status.to_string()))
-                    .await
-                    .ok();
-                push_capabilities(&daemon, update_tx).await;
+                send_update(update_tx, wake, UiUpdate::Status(args.new_status.to_string()));
+                push_capabilities(&daemon, update_tx, wake).await;
             }
             signal = inference_changed.next() => {
                 let Some(signal) = signal else {
                     return Err(anyhow::anyhow!("InferenceChanged signal stream closed"));
                 };
                 let args = signal.args()?;
-                update_tx
-                    .send(UiUpdate::InferenceChanged {
+                send_update(
+                    update_tx,
+                    wake,
+                    UiUpdate::InferenceChanged {
                         active: args.active.to_string(),
                         detail: args.detail.to_string(),
-                    })
-                    .await
-                    .ok();
-                push_capabilities(&daemon, update_tx).await;
+                    },
+                );
+                push_capabilities(&daemon, update_tx, wake).await;
             }
             change = caps_changed.next() => {
                 if change.is_none() {
                     return Err(anyhow::anyhow!("Capabilities property stream closed"));
                 }
-                push_capabilities(&daemon, update_tx).await;
+                push_capabilities(&daemon, update_tx, wake).await;
             }
             change = active_cam_changed.next() => {
                 if change.is_none() {
                     return Err(anyhow::anyhow!("ActiveCamera property stream closed"));
                 }
-                push_cameras(&devices, update_tx).await;
+                push_cameras(&devices, update_tx, wake).await;
             }
         }
     }
 }
 
-async fn push_capabilities(daemon: &Daemon1Proxy<'_>, update_tx: &async_channel::Sender<UiUpdate>) {
+async fn push_capabilities(
+    daemon: &Daemon1Proxy<'_>,
+    update_tx: &std_mpsc::Sender<UiUpdate>,
+    wake: &WakeFn,
+) {
     if let Ok(caps) = daemon.capabilities().await {
-        update_tx.send(UiUpdate::Capabilities(caps)).await.ok();
+        send_update(update_tx, wake, UiUpdate::Capabilities(caps));
     }
 }
 
-async fn push_cameras(devices: &Devices1Proxy<'_>, update_tx: &async_channel::Sender<UiUpdate>) {
+async fn push_cameras(
+    devices: &Devices1Proxy<'_>,
+    update_tx: &std_mpsc::Sender<UiUpdate>,
+    wake: &WakeFn,
+) {
     let Ok(raw) = devices.list_cameras().await else {
         return;
     };
@@ -294,8 +312,5 @@ async fn push_cameras(devices: &Devices1Proxy<'_>, update_tx: &async_channel::Se
             Some(CameraInfo { id, name })
         })
         .collect();
-    update_tx
-        .send(UiUpdate::Cameras { cameras, active })
-        .await
-        .ok();
+    send_update(update_tx, wake, UiUpdate::Cameras { cameras, active });
 }

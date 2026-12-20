@@ -5,8 +5,8 @@ Install vinoOpenEffects from a prebuilt `x86_64` release (no Rust toolchain need
 ## Requirements
 
 - Wayland, PipeWire, and WirePlumber (`x86_64` is the only tested architecture)
-- Source builds: Rust 1.92+, plus GStreamer, GTK 4, libadwaita, and PipeWire dev packages ([development.md](development.md#environments))
-- GUI: libadwaita 1.7+ and `gtk4paintablesink` (`gstreamer1-plugin-gtk4` on Fedora, `gstreamer1.0-gtk4` on Debian/Ubuntu, `gst-plugin-gtk4` on Arch); pass `--no-gui` to skip it
+- Source builds: Rust 1.95+, plus GStreamer and PipeWire dev packages ([development.md](development.md#environments))
+- GUI live preview: GStreamer `pipewiresrc` and `appsink` (`gstreamer1-plugins-base` on Fedora, `gstreamer1.0-plugins-base` on Debian/Ubuntu, `gst-plugins-base` on Arch); pass `--no-gui` to skip the GUI
 - ONNX Runtime: [ovfetch](https://github.com/karanshukla/ovfetch) 0.5.0+ (`cargo install ovfetch --locked`), or the release installer downloads a pinned copy automatically
 - Model downloads: Python 3.11+ and `curl` (unless passing `--no-models`)
 
@@ -17,12 +17,12 @@ Development targets Fedora KDE. Other distros work with the packages in [develop
 | Distro | Status | Notes |
 |---|---|---|
 | Fedora 42+ | Primary target | — |
-| Fedora Atomic (Silverblue, Kinoite, Bazzite) | Untested | Install release into `~/.local`; see below for layered GUI packages |
+| Fedora Atomic (Silverblue, Kinoite, Bazzite) | Untested | Install release into `~/.local`; see below for layered GStreamer packages |
 | Ubuntu 26.04, Debian 13 | Supported | NPU users need the `render` group ([hardware.md](hardware.md)) |
-| Ubuntu 24.04, Debian 12 | Daemon and CLI only | libadwaita is older than 1.7 (use `--no-gui`); install Rust via `rustup` |
+| Ubuntu 24.04, Debian 12 | Supported (source build) | Install Rust 1.95+ via `rustup` |
 | Arch | Untested | Install `gst-plugin-pipewire` separately |
-| openSUSE Tumbleweed | Untested | GUI preview sink is in `gstreamer-plugins-rs` |
-| openSUSE Leap 15 | Unsupported | GTK, libadwaita, and Python are too old |
+| openSUSE Tumbleweed | Untested | — |
+| openSUSE Leap 15 | Unsupported | Python is too old |
 | openSUSE Aeon / MicroOS | Untested | Use a Tumbleweed distrobox for source builds |
 
 Run `vinoopeneffects-ctl doctor` after installing to see exact package names for any missing runtime dependency.
@@ -37,8 +37,7 @@ curl -fsSL https://github.com/karanshukla/vinoOpenEffects/releases/latest/downlo
 
 Runtime package notes:
 
-- Daemon and CLI need GStreamer with `-plugins-good` and `pipewire-gstreamer`.
-- GUI also needs `gtk4`, `libadwaita`, and `gstreamer1-plugin-gtk4` (Kinoite and Bazzite may omit the GTK packages).
+- Daemon, CLI, and GUI live preview need GStreamer with `-plugins-base`, `-plugins-good`, and `pipewire-gstreamer`.
 - Run `vinoopeneffects-ctl doctor` to see what to pass to `rpm-ostree install` (then reboot), or pass `bash -s -- --no-gui`.
 - If `vinoopeneffects-ctl status` says the daemon is not activatable, run `systemctl --user daemon-reload` or log out and back in.
 
@@ -66,9 +65,9 @@ The installer verifies `vinoopeneffects-x86_64-linux.tar.gz` against `SHA256SUMS
 
 Pass options after `bash -s --`, such as `--no-gui`, `--no-models`, a tag like `v5`, or `--prefix /usr/local` (with `sudo`).
 
-Prebuilt binaries are compiled on Ubuntu 26.04 and require glibc, GTK, libadwaita, GStreamer, and PipeWire at least that new. On older distros, build from source or inside a toolbox. On NixOS, enable `programs.nix-ld`.
+Prebuilt binaries are compiled on Ubuntu 26.04 and require glibc, GStreamer, and PipeWire at least that new. On older distros, build from source or inside a toolbox. On NixOS, enable `programs.nix-ld`.
 
-To upgrade later, choose **Check for Updates** in the window menu or run `vinoopeneffects-upgrade` (or `vinoopeneffects-upgrade v5`).
+To upgrade later, choose **Check for updates** on the **About** page or run `vinoopeneffects-upgrade` (or `vinoopeneffects-upgrade v5`).
 
 ### From a checkout
 

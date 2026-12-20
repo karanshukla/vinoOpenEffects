@@ -1,466 +1,620 @@
 //! The live preview: the daemon's virtual camera through `pipewiresrc` into a
-//! `gtk::Picture`. The pipeline runs only while the preview is mapped, so
-//! hiding the window releases the real camera. Floating over it: the camera
-//! picker, a "live" pill, the compare button and the node name.
+//! GStreamer `appsink`, uploaded to an `egui::TextureHandle` and drawn with
+//! cover-fit cropping. Runs only while the Effects page is active and the
+//! window is visible, so hiding or closing releases the real camera.
 
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
 
-use adw::prelude::*;
 use gst::prelude::*;
+use gst_video::prelude::*;
 use gstreamer as gst;
-use gtk::glib;
+use gstreamer_app as gst_app;
+use gstreamer_video as gst_video;
+use vino_ui::eframe::egui::{
+    self, Align, Color32, CornerRadius, FontId, Layout, Pos2, Rect, RichText, Sense, Stroke,
+    StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2,
+};
+use vino_ui::{Icon, a11y, icons, theme, widgets};
 
 use crate::constants::VCAM_NODE_NAME;
 use crate::dbus_client::{CmdTx, GuiCommand};
+use crate::state::AppState;
 
 /// How long to wait for the first frame before saying something is wrong.
 /// Covers the camera opening and the models loading on first use; a missing
 /// PipeWire target would otherwise sit silent for pipewiresrc's own 30 s.
-const NO_FRAMES_TIMEOUT_SECS: u32 = 10;
-const NODE_REREGISTER_SECS: u32 = 2;
+const NO_FRAMES_TIMEOUT: Duration = Duration::from_secs(10);
+const NODE_REREGISTER: Duration = Duration::from_secs(2);
 
-pub struct Preview {
-    /// The framed preview; place this in the window.
-    pub frame: gtk::Overlay,
-    /// Physical-camera picker. Its model is filled by the state-sync layer.
-    pub camera_dropdown: gtk::DropDown,
-    pub camera_handler: glib::SignalHandlerId,
-    /// Press-and-hold shows the camera without effects; wired by the window.
-    pub compare: gtk::Button,
-    /// "Virtual camera live" text; shortened at narrow widths.
-    pub live_label: gtk::Label,
-    /// Virtual camera node-name pill.
-    pub node_pill: gtk::Label,
-    picture: gtk::Picture,
-    status: gtk::Label,
-    live_pill: gtk::Box,
-    /// Centred "can't reach the virtual camera" notice with its actions.
-    problem: gtk::Box,
-    problem_text: gtk::Label,
-    retry_btn: gtk::Button,
-    restart_btn: gtk::Button,
-    /// Set once the sink has produced a frame for the current attempt.
-    has_frames: Rc<Cell<bool>>,
-    /// Bumped on every start/stop so a stale no-frames timer does nothing.
-    attempt: Cell<u32>,
-    bus_watch: RefCell<Option<gst::bus::BusWatchGuard>>,
-    /// Built on first map and reused; rebuilt after a failed attempt.
-    pipeline: RefCell<Option<gst::Pipeline>>,
+/// Preview frame canvas colour.
+pub(crate) const PREVIEW_BG: Color32 = Color32::from_rgb(0x0b, 0x0b, 0x0d);
+/// Preview status text over `PREVIEW_BG` (WCAG AA checked in `ui_tests`).
+pub(crate) const PREVIEW_STATUS_TEXT: Color32 = Color32::from_rgb(0xd8, 0xd8, 0xde);
+/// Translucent pill fill over live video (WCAG AA checked over white & black).
+pub(crate) const PILL_BG: [u8; 4] = [14, 14, 17, 178];
+pub(crate) const PILL_HOVER: [u8; 4] = [30, 30, 36, 204];
+pub(crate) const PILL_COMPARING: [u8; 4] = [60, 60, 70, 230];
+pub(crate) const PILL_TEXT: Color32 = Color32::from_rgb(0xf2, 0xf2, 0xf5);
+const PILL_BORDER: Color32 = Color32::from_rgba_premultiplied(42, 42, 42, 42);
+
+#[derive(Default)]
+struct FrameSlot {
+    width: usize,
+    height: usize,
+    rgba: Vec<u8>,
+    seq: u64,
+    error: Option<String>,
 }
 
-/// Build the preview. `camera_ids` holds the camera ids in the same order as
-/// the picker's model, so a selection resolves back to an id.
-pub fn build(cmd_tx: &CmdTx, camera_ids: Rc<RefCell<Vec<String>>>) -> Rc<Preview> {
-    let picture = build_picture();
-    let status = build_status_label();
-    let ProblemNotice {
-        container: problem,
-        text: problem_text,
-        retry_btn,
-        restart_btn,
-    } = build_problem_notice();
-    let (camera_dropdown, camera_handler) = build_camera_dropdown(cmd_tx, camera_ids);
-    let (live_pill, live_label) = build_live_pill();
-    let compare = build_compare_button();
-    let node_pill = build_node_pill();
-
-    let frame = gtk::Overlay::builder()
-        .child(&picture)
-        .overflow(gtk::Overflow::Hidden)
-        .css_classes(["oe-preview-frame"])
-        .build();
-    frame.add_overlay(&status);
-    frame.add_overlay(&problem);
-    frame.add_overlay(&camera_dropdown);
-    frame.add_overlay(&live_pill);
-    frame.add_overlay(&compare);
-    frame.add_overlay(&node_pill);
-
-    let preview = Rc::new(Preview {
-        frame,
-        camera_dropdown,
-        camera_handler,
-        compare,
-        live_label,
-        node_pill,
-        picture,
-        status,
-        live_pill,
-        problem,
-        problem_text,
-        retry_btn,
-        restart_btn,
-        has_frames: Rc::new(Cell::new(false)),
-        attempt: Cell::new(0),
-        bus_watch: RefCell::new(None),
-        pipeline: RefCell::new(None),
-    });
-
-    connect_problem_actions(&preview);
-    connect_map_lifecycle(&preview);
-
-    preview
+pub struct PreviewPlayer {
+    slot: Arc<Mutex<FrameSlot>>,
+    pipeline: Option<gst::Pipeline>,
+    texture: Option<TextureHandle>,
+    last_seq: u64,
+    pub has_frames: bool,
+    attempt_started: Option<Instant>,
+    pub problem: Option<String>,
+    pub restarting_services: bool,
+    restart_rx: Option<mpsc::Receiver<Result<(), String>>>,
+    /// Disabled in headless unit tests so tests never open GStreamer/PipeWire.
+    enabled: bool,
 }
 
-fn build_picture() -> gtk::Picture {
-    let picture = gtk::Picture::builder()
-        .content_fit(gtk::ContentFit::Cover)
-        .hexpand(true)
-        .vexpand(true)
-        .build();
-    picture.update_property(&[
-        gtk::accessible::Property::Label("Camera preview"),
-        gtk::accessible::Property::Description("Virtual camera output with effects applied"),
-    ]);
-    picture
-}
-
-fn build_status_label() -> gtk::Label {
-    gtk::Label::builder()
-        .label("Connecting…")
-        .wrap(true)
-        .justify(gtk::Justification::Center)
-        .css_classes(["oe-preview-status"])
-        .build()
-}
-
-/// The centred "can't reach the virtual camera" notice and its two buttons.
-struct ProblemNotice {
-    container: gtk::Box,
-    text: gtk::Label,
-    retry_btn: gtk::Button,
-    restart_btn: gtk::Button,
-}
-
-fn build_problem_notice() -> ProblemNotice {
-    let text = gtk::Label::builder()
-        .wrap(true)
-        .justify(gtk::Justification::Center)
-        .css_classes(["oe-preview-status"])
-        .build();
-    let retry_btn = gtk::Button::builder()
-        .label("Try Again")
-        .css_classes(["oe-pill-button"])
-        .build();
-    let restart_btn = gtk::Button::builder()
-        .label("Restart Camera Services")
-        .tooltip_text("Restarts WirePlumber and the camera service. Other apps may briefly lose camera or audio.")
-        .css_classes(["oe-pill-button"])
-        .build();
-    let actions = gtk::Box::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .spacing(10)
-        .halign(gtk::Align::Center)
-        .build();
-    actions.append(&retry_btn);
-    actions.append(&restart_btn);
-    let container = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(12)
-        .halign(gtk::Align::Center)
-        .valign(gtk::Align::Center)
-        .visible(false)
-        .build();
-    container.append(&text);
-    container.append(&actions);
-    ProblemNotice {
-        container,
-        text,
-        retry_btn,
-        restart_btn,
+impl PreviewPlayer {
+    pub fn new(enabled: bool) -> Self {
+        Self {
+            slot: Arc::new(Mutex::new(FrameSlot::default())),
+            pipeline: None,
+            texture: None,
+            last_seq: 0,
+            has_frames: false,
+            attempt_started: None,
+            problem: None,
+            restarting_services: false,
+            restart_rx: None,
+            enabled,
+        }
     }
-}
 
-fn build_camera_dropdown(
-    cmd_tx: &CmdTx,
-    camera_ids: Rc<RefCell<Vec<String>>>,
-) -> (gtk::DropDown, glib::SignalHandlerId) {
-    let camera_dropdown = gtk::DropDown::builder()
-        .model(&gtk::StringList::new(&["No cameras found"]))
-        .tooltip_text("Camera")
-        .halign(gtk::Align::Start)
-        .valign(gtk::Align::Start)
-        .margin_start(14)
-        .margin_top(14)
-        .css_classes(["oe-pill-dropdown"])
-        .build();
-    camera_dropdown.update_property(&[gtk::accessible::Property::Label("Camera")]);
-    let camera_handler = {
-        let cmd_tx = cmd_tx.clone();
-        camera_dropdown.connect_selected_notify(move |dd| {
-            let ids = camera_ids.borrow();
-            if let Some(id) = ids.get(dd.selected() as usize) {
-                let _ = cmd_tx.send(GuiCommand::SelectCamera { id: id.clone() });
-            }
-        })
-    };
-    (camera_dropdown, camera_handler)
-}
+    pub fn is_running(&self) -> bool {
+        self.pipeline.is_some()
+    }
 
-fn build_live_pill() -> (gtk::Box, gtk::Label) {
-    let live_label = gtk::Label::new(Some("Virtual camera live"));
-    let live_pill = gtk::Box::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .spacing(8)
-        .halign(gtk::Align::End)
-        .valign(gtk::Align::Start)
-        .margin_end(14)
-        .margin_top(14)
-        .visible(false)
-        .css_classes(["oe-pill"])
-        .build();
-    live_pill.append(
-        &gtk::Box::builder()
-            .valign(gtk::Align::Center)
-            .css_classes(["oe-live-dot"])
-            .build(),
-    );
-    live_pill.append(&live_label);
-    (live_pill, live_label)
-}
-
-fn build_compare_button() -> gtk::Button {
-    let content = gtk::Box::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .spacing(8)
-        .build();
-    content.append(
-        &gtk::Image::builder()
-            .icon_name("object-flip-horizontal-symbolic")
-            .accessible_role(gtk::AccessibleRole::Presentation)
-            .build(),
-    );
-    content.append(&gtk::Label::new(Some("Hold to Compare")));
-    gtk::Button::builder()
-        .child(&content)
-        .tooltip_text("View original camera feed")
-        .halign(gtk::Align::Start)
-        .valign(gtk::Align::End)
-        .margin_start(14)
-        .margin_bottom(14)
-        .css_classes(["oe-pill-button"])
-        .build()
-}
-
-fn build_node_pill() -> gtk::Label {
-    gtk::Label::builder()
-        .label(VCAM_NODE_NAME)
-        .tooltip_text("Select this camera in Zoom, OBS, or your browser")
-        .halign(gtk::Align::End)
-        .valign(gtk::Align::End)
-        .margin_end(14)
-        .margin_bottom(14)
-        .css_classes(["oe-pill", "monospace"])
-        .build()
-}
-
-fn connect_problem_actions(preview: &Rc<Preview>) {
-    let weak = Rc::downgrade(preview);
-    preview.retry_btn.connect_clicked(move |_| {
-        if let Some(preview) = weak.upgrade() {
-            preview.restart_pipeline();
+    pub fn start(&mut self, ctx: &egui::Context) {
+        if !self.enabled {
+            return;
         }
-    });
-    let weak = Rc::downgrade(preview);
-    preview.restart_btn.connect_clicked(move |_| {
-        if let Some(preview) = weak.upgrade() {
-            preview.restart_services();
+        self.has_frames = false;
+        self.problem = None;
+        self.attempt_started = Some(Instant::now());
+        if let Ok(mut slot) = self.slot.lock() {
+            slot.error = None;
         }
-    });
-}
 
-fn connect_map_lifecycle(preview: &Rc<Preview>) {
-    let preview_map = Rc::downgrade(preview);
-    preview.frame.connect_map(move |_| {
-        if let Some(preview) = preview_map.upgrade() {
-            preview.start();
-        }
-    });
-    let preview_unmap = Rc::downgrade(preview);
-    preview.frame.connect_unmap(move |_| {
-        if let Some(preview) = preview_unmap.upgrade() {
-            preview.stop();
-        }
-    });
-}
-
-impl Preview {
-    fn start(self: &Rc<Self>) {
-        self.status.set_label("Connecting…");
-        self.status.set_visible(true);
-        self.live_pill.set_visible(false);
-        self.problem.set_visible(false);
-        self.has_frames.set(false);
-
-        let attempt = self.attempt.get().wrapping_add(1);
-        self.attempt.set(attempt);
-        let weak = Rc::downgrade(self);
-        glib::timeout_add_seconds_local_once(NO_FRAMES_TIMEOUT_SECS, move || {
-            if let Some(preview) = weak.upgrade()
-                && preview.attempt.get() == attempt
-                && !preview.has_frames.get()
-            {
-                preview.show_problem("No video from virtual camera");
-            }
-        });
-
-        if self.pipeline.borrow().is_none() {
-            match self.build_pipeline() {
-                Ok(pipeline) => {
-                    self.watch_errors(&pipeline);
-                    *self.pipeline.borrow_mut() = Some(pipeline);
-                }
+        if self.pipeline.is_none() {
+            match self.build_pipeline(ctx) {
+                Ok(pipeline) => self.pipeline = Some(pipeline),
                 Err(err) => {
                     self.show_problem(
-                        &missing_plugin().unwrap_or(format!("Preview unavailable: {err}")),
+                        missing_plugin().unwrap_or_else(|| format!("Preview unavailable: {err}")),
                     );
                     return;
                 }
             }
         }
 
-        if let Some(pipeline) = self.pipeline.borrow().as_ref()
+        if let Some(pipeline) = &self.pipeline
             && let Err(err) = pipeline.set_state(gst::State::Playing)
         {
-            self.show_problem(&format!("Could not start preview: {err}"));
+            self.show_problem(format!("Could not start preview: {err}"));
         }
     }
 
-    /// Show a pipeline error (usually "target not found") instead of "Connecting…".
-    fn watch_errors(self: &Rc<Self>, pipeline: &gst::Pipeline) {
-        let Some(bus) = pipeline.bus() else { return };
-        let weak = Rc::downgrade(self);
-        let guard = bus.add_watch_local(move |_, msg| {
-            if let gst::MessageView::Error(err) = msg.view()
-                && let Some(preview) = weak.upgrade()
-            {
-                preview.on_error(&err.error().to_string());
-            }
-            glib::ControlFlow::Continue
-        });
-        if let Ok(guard) = guard {
-            *self.bus_watch.borrow_mut() = Some(guard);
-        }
-    }
-
-    fn on_error(&self, message: &str) {
-        self.drop_pipeline();
-        self.show_problem(&if message.contains("target not found") {
-            "Virtual camera not found in PipeWire. Restart camera services.".to_string()
-        } else {
-            format!("Preview error: {message}")
-        });
-    }
-
-    fn show_problem(&self, text: &str) {
-        // Or the no-frames timer replaces a specific reason with a vague one.
-        self.attempt.set(self.attempt.get().wrapping_add(1));
-        self.status.set_visible(false);
-        self.live_pill.set_visible(false);
-        self.problem_text.set_label(text);
-        self.retry_btn.set_sensitive(true);
-        self.restart_btn.set_sensitive(true);
-        self.problem.set_visible(true);
-        self.frame
-            .announce(text, gtk::AccessibleAnnouncementPriority::Medium);
-    }
-
-    pub(crate) fn drop_pipeline(&self) {
-        self.bus_watch.borrow_mut().take();
-        if let Some(pipeline) = self.pipeline.borrow_mut().take() {
+    pub fn stop(&mut self) {
+        self.attempt_started = None;
+        if let Some(pipeline) = &self.pipeline {
             let _ = pipeline.set_state(gst::State::Null);
         }
+        self.has_frames = false;
     }
 
-    fn restart_pipeline(self: &Rc<Self>) {
-        self.drop_pipeline();
-        self.start();
+    pub fn drop_pipeline(&mut self) {
+        self.attempt_started = None;
+        if let Some(pipeline) = self.pipeline.take() {
+            let _ = pipeline.set_state(gst::State::Null);
+        }
+        self.has_frames = false;
     }
 
-    /// Restart the services the preview depends on: WirePlumber (which links
-    /// consumers to the virtual camera) and our daemon. Then reconnect.
-    fn restart_services(self: &Rc<Self>) {
+    pub fn restart_pipeline(&mut self, ctx: &egui::Context) {
         self.drop_pipeline();
-        self.attempt.set(self.attempt.get().wrapping_add(1));
-        self.problem_text.set_label("Restarting camera services…");
-        self.frame.announce(
-            "Restarting camera services",
-            gtk::AccessibleAnnouncementPriority::Low,
-        );
-        self.retry_btn.set_sensitive(false);
-        self.restart_btn.set_sensitive(false);
+        self.start(ctx);
+    }
 
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            let result = gtk::gio::spawn_blocking(|| {
-                std::process::Command::new("systemctl")
-                    .args(["--user", "restart", "wireplumber", "vinoopeneffects-daemon"])
-                    .output()
-            })
-            .await;
-            glib::timeout_future_seconds(NODE_REREGISTER_SECS).await;
-            let Some(preview) = weak.upgrade() else {
-                return;
-            };
-            match result {
-                Ok(Ok(out)) if out.status.success() => preview.restart_pipeline(),
-                Ok(Ok(out)) => preview.show_problem(&format!(
+    pub fn show_problem(&mut self, text: impl Into<String>) {
+        self.attempt_started = None;
+        self.has_frames = false;
+        self.problem = Some(text.into());
+    }
+
+    /// Restart WirePlumber and the daemon off the UI thread, then reconnect.
+    pub fn restart_services(&mut self, ctx: &egui::Context) {
+        self.drop_pipeline();
+        self.restarting_services = true;
+        self.problem = Some("Restarting camera services…".into());
+        let (tx, rx) = mpsc::channel();
+        self.restart_rx = Some(rx);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let out = std::process::Command::new("systemctl")
+                .args(["--user", "restart", "wireplumber", "vinoopeneffects-daemon"])
+                .output();
+            std::thread::sleep(NODE_REREGISTER);
+            let res = match out {
+                Ok(out) if out.status.success() => Ok(()),
+                Ok(out) => Err(format!(
                     "Restart failed: {}",
                     String::from_utf8_lossy(&out.stderr).trim()
                 )),
-                _ => preview.show_problem("Could not run systemctl."),
-            }
+                Err(_) => Err("Could not run systemctl.".into()),
+            };
+            let _ = tx.send(res);
+            ctx.request_repaint();
         });
     }
 
-    fn stop(&self) {
-        self.attempt.set(self.attempt.get().wrapping_add(1));
-        if let Some(pipeline) = self.pipeline.borrow().as_ref() {
-            let _ = pipeline.set_state(gst::State::Null);
+    /// Poll for new frames, bus errors, timeouts, and service restart results.
+    pub fn poll(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.restart_rx
+            && let Ok(result) = rx.try_recv()
+        {
+            self.restart_rx = None;
+            self.restarting_services = false;
+            match result {
+                Ok(()) => self.restart_pipeline(ctx),
+                Err(err) => self.show_problem(err),
+            }
         }
-        self.live_pill.set_visible(false);
+
+        // Poll GStreamer bus for errors without needing a GLib main loop.
+        if let Some(pipeline) = &self.pipeline
+            && let Some(bus) = pipeline.bus()
+        {
+            while let Some(msg) = bus.pop_filtered(&[gst::MessageType::Error]) {
+                if let gst::MessageView::Error(err) = msg.view() {
+                    let text = err.error().to_string();
+                    self.drop_pipeline();
+                    let friendly = if text.contains("target not found") {
+                        "Virtual camera not found in PipeWire. Restart camera services.".to_string()
+                    } else {
+                        format!("Preview error: {text}")
+                    };
+                    self.show_problem(friendly);
+                    break;
+                }
+            }
+        }
+
+        // Pull latest frame from the appsink slot if sequence advanced.
+        let mut new_image = None;
+        let mut slot_err = None;
+        if let Ok(mut slot) = self.slot.lock() {
+            if let Some(err) = slot.error.take() {
+                slot_err = Some(err);
+            } else if slot.seq != self.last_seq && slot.width > 0 && slot.height > 0 {
+                self.last_seq = slot.seq;
+                new_image = Some(egui::ColorImage::from_rgba_unmultiplied(
+                    [slot.width, slot.height],
+                    &slot.rgba,
+                ));
+            }
+        }
+        if let Some(err) = slot_err {
+            self.drop_pipeline();
+            self.show_problem(err);
+        } else if let Some(image) = new_image {
+            self.has_frames = true;
+            self.problem = None;
+            self.attempt_started = None;
+            match &mut self.texture {
+                Some(tex) => tex.set(image, TextureOptions::LINEAR),
+                None => {
+                    self.texture =
+                        Some(ctx.load_texture("camera-preview", image, TextureOptions::LINEAR));
+                }
+            }
+        }
+
+        if let Some(started) = self.attempt_started {
+            if !self.has_frames && started.elapsed() >= NO_FRAMES_TIMEOUT {
+                self.show_problem("No video from virtual camera");
+            } else if !self.has_frames {
+                ctx.request_repaint_after(Duration::from_millis(250));
+            }
+        }
     }
 
-    /// `pipewiresrc target-object=vinoopeneffects ! videoconvert ! gtk4paintablesink`,
-    /// wiring the sink's paintable into the `Picture`.
-    fn build_pipeline(&self) -> Result<gst::Pipeline, glib::BoolError> {
+    /// `pipewiresrc target-object=vinoopeneffects ! videoconvert ! video/x-raw,format=RGBA ! appsink`
+    fn build_pipeline(&self, ctx: &egui::Context) -> Result<gst::Pipeline, anyhow::Error> {
         let src = gst::ElementFactory::make("pipewiresrc")
             .property("target-object", VCAM_NODE_NAME)
             .build()?;
         let convert = gst::ElementFactory::make("videoconvert").build()?;
-        let sink = gst::ElementFactory::make("gtk4paintablesink").build()?;
+        let caps = gst_video::VideoCapsBuilder::new()
+            .format(gst_video::VideoFormat::Rgba)
+            .build();
+        let appsink = gst_app::AppSink::builder()
+            .caps(&caps)
+            .drop(true)
+            .max_buffers(1)
+            .sync(false)
+            .build();
 
-        let paintable = sink.property::<gtk::gdk::Paintable>("paintable");
-        self.picture.set_paintable(Some(&paintable));
+        let slot = Arc::clone(&self.slot);
+        let repaint_ctx = ctx.clone();
+        appsink.set_callbacks(
+            gst_app::AppSinkCallbacks::builder()
+                .new_sample(move |sink| {
+                    let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                    let caps = sample.caps().ok_or(gst::FlowError::Error)?;
+                    let info =
+                        gst_video::VideoInfo::from_caps(caps).map_err(|_| gst::FlowError::Error)?;
+                    let buffer = sample.buffer().ok_or(gst::FlowError::Error)?;
+                    let frame = gst_video::VideoFrameRef::from_buffer_ref_readable(buffer, &info)
+                        .map_err(|_| gst::FlowError::Error)?;
 
-        let status = self.status.downgrade();
-        let live_pill = self.live_pill.downgrade();
-        let problem = self.problem.downgrade();
-        let frame = self.frame.downgrade();
-        let has_frames = self.has_frames.clone();
-        paintable.connect_invalidate_contents(move |_| {
-            if !has_frames.replace(true)
-                && let Some(frame) = frame.upgrade()
-            {
-                frame.announce("Preview live", gtk::AccessibleAnnouncementPriority::Low);
-            }
-            if let Some(problem) = problem.upgrade() {
-                problem.set_visible(false);
-            }
-            if let Some(status) = status.upgrade() {
-                status.set_visible(false);
-            }
-            if let Some(live_pill) = live_pill.upgrade() {
-                live_pill.set_visible(true);
+                    let width = frame.width() as usize;
+                    let height = frame.height() as usize;
+                    let stride = frame.plane_stride()[0] as usize;
+                    let row_bytes = width * 4;
+                    let data = frame.plane_data(0).map_err(|_| gst::FlowError::Error)?;
+
+                    if let Ok(mut guard) = slot.lock() {
+                        guard.width = width;
+                        guard.height = height;
+                        guard.rgba.resize(row_bytes * height, 0);
+                        if stride == row_bytes {
+                            guard.rgba.copy_from_slice(&data[..row_bytes * height]);
+                        } else {
+                            for y in 0..height {
+                                let src_row = &data[y * stride..y * stride + row_bytes];
+                                let dst_row = &mut guard.rgba[y * row_bytes..(y + 1) * row_bytes];
+                                dst_row.copy_from_slice(src_row);
+                            }
+                        }
+                        guard.seq = guard.seq.wrapping_add(1);
+                    }
+                    repaint_ctx.request_repaint();
+                    Ok(gst::FlowSuccess::Ok)
+                })
+                .build(),
+        );
+
+        let pipeline = gst::Pipeline::new();
+        pipeline.add_many([&src, &convert, appsink.upcast_ref()])?;
+        gst::Element::link_many([&src, &convert, appsink.upcast_ref()])?;
+        Ok(pipeline)
+    }
+
+    /// Paint the preview canvas and its floating overlay controls into `rect`.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        narrow: bool,
+        state: &mut AppState,
+        cmd_tx: &CmdTx,
+    ) {
+        let radius = CornerRadius::same(12);
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, radius, PREVIEW_BG);
+
+        if self.has_frames
+            && let Some(tex) = &self.texture
+        {
+            let uv = cover_uv_rect(tex.resolution(), rect);
+            let mut mesh = egui::Mesh::with_texture(tex.id());
+            mesh.add_rect_with_uv(rect, uv, Color32::WHITE);
+            painter.add(egui::Shape::mesh(mesh));
+        }
+
+        // Subtle border around the frame.
+        let p = theme::palette(ui.ctx());
+        painter.rect_stroke(rect, radius, Stroke::new(1.0, p.rule), StrokeKind::Inside);
+
+        // Allocate an accessible region for the preview itself.
+        let preview_resp = ui.interact(rect, ui.scope_id().with("camera-preview"), Sense::hover());
+        preview_resp.widget_info(|| {
+            let mut info = egui::WidgetInfo::new(egui::Role::Image);
+            info.label = Some("Camera preview".into());
+            info
+        });
+
+        // Centered status or problem notice.
+        if let Some(problem) = self.problem.clone() {
+            let center_rect = rect.shrink2(vec2(24.0, 24.0));
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(center_rect)
+                    .layout(Layout::top_down(Align::Center)),
+            );
+            child.add_space(((center_rect.height() - 80.0) / 2.0).max(0.0));
+            let lbl = child.add(
+                egui::Label::new(
+                    RichText::new(&problem)
+                        .size(13.5)
+                        .color(PREVIEW_STATUS_TEXT),
+                )
+                .wrap(),
+            );
+            a11y::live(&lbl);
+            child.add_space(12.0);
+            child.horizontal(|ui| {
+                let busy = self.restarting_services;
+                if pill_button(ui, "Try again", None, false, !busy, "Reconnect to the virtual camera").clicked() {
+                    self.restart_pipeline(ui.ctx());
+                }
+                ui.add_space(8.0);
+                if pill_button(
+                    ui,
+                    "Restart camera services",
+                    None,
+                    false,
+                    !busy,
+                    "Restarts WirePlumber and the camera service. Other apps may briefly lose camera or audio.",
+                )
+                .clicked()
+                {
+                    self.restart_services(ui.ctx());
+                }
+            });
+        } else if !self.has_frames {
+            let center_rect = rect.shrink2(vec2(24.0, 24.0));
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(center_rect)
+                    .layout(Layout::top_down(Align::Center)),
+            );
+            child.add_space(((center_rect.height() - 28.0) / 2.0).max(0.0));
+            child.horizontal(|ui| {
+                widgets::spinner(ui);
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new("Connecting…")
+                        .size(13.5)
+                        .color(PREVIEW_STATUS_TEXT),
+                );
+            });
+        }
+
+        let pad = 12.0;
+        let inner = rect.shrink(pad);
+
+        // Top row: camera picker (left) + live pill (right).
+        let top_rect = Rect::from_min_max(
+            inner.min,
+            pos2(inner.max.x, (inner.min.y + 34.0).min(inner.max.y)),
+        );
+        let mut top_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(top_rect)
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        camera_picker(&mut top_ui, state, cmd_tx, narrow);
+        top_ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if self.has_frames {
+                let text = if narrow {
+                    "Live"
+                } else {
+                    "Virtual camera live"
+                };
+                live_pill(ui, text, p.on);
             }
         });
 
-        let pipeline = gst::Pipeline::new();
-        pipeline.add_many([&src, &convert, &sink])?;
-        gst::Element::link_many([&src, &convert, &sink])?;
+        // Bottom row: Hold to compare (left) + virtual camera node pill (right).
+        let bottom_rect = Rect::from_min_max(
+            pos2(inner.min.x, (inner.max.y - 34.0).max(inner.min.y)),
+            inner.max,
+        );
+        let mut bottom_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(bottom_rect)
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        let compare_enabled = !state.bypass;
+        let compare_resp = pill_button(
+            &mut bottom_ui,
+            "Hold to compare",
+            Some(Icon::FlipH),
+            state.comparing,
+            compare_enabled,
+            "View original camera feed",
+        );
+        let key_held = compare_resp.has_focus()
+            && bottom_ui.input(|i| i.key_down(egui::Key::Space) || i.key_down(egui::Key::Enter));
+        let pointer_held = compare_resp.is_pointer_button_down_on();
+        let want_compare = compare_enabled && (pointer_held || key_held);
+        if want_compare && !state.comparing {
+            state.start_compare(cmd_tx);
+        } else if !want_compare && state.comparing {
+            state.end_compare(cmd_tx);
+        }
 
-        Ok(pipeline)
+        if !narrow {
+            bottom_ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let name = if state.virtual_camera == "—" {
+                    VCAM_NODE_NAME
+                } else {
+                    state.virtual_camera.as_str()
+                };
+                node_pill(ui, name);
+            });
+        }
+    }
+}
+
+fn camera_picker(ui: &mut Ui, state: &mut AppState, cmd_tx: &CmdTx, narrow: bool) {
+    let selected_label = state
+        .cameras
+        .iter()
+        .find(|c| c.id == state.active_camera)
+        .or_else(|| state.cameras.first())
+        .map(|c| c.name.clone())
+        .unwrap_or_else(|| "No cameras found".into());
+    let width = if narrow { 160.0 } else { 210.0 };
+    ui.add_enabled_ui(!state.cameras.is_empty(), |ui| {
+        let resp =
+            widgets::combo(ui, "preview-camera-picker", selected_label, width).show_ui(ui, |ui| {
+                for cam in &state.cameras {
+                    let is_active = cam.id == state.active_camera;
+                    if ui.selectable_label(is_active, &cam.name).clicked() && !is_active {
+                        state.active_camera = cam.id.clone();
+                        let _ = cmd_tx.send(GuiCommand::SelectCamera { id: cam.id.clone() });
+                    }
+                }
+            });
+        resp.response.on_hover_text("Camera");
+    });
+}
+
+fn rgba_color(c: [u8; 4]) -> Color32 {
+    Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3])
+}
+
+fn live_pill(ui: &mut Ui, text: &str, dot_color: Color32) {
+    let galley = ui.painter().layout_no_wrap(
+        text.to_string(),
+        FontId::new(12.5, theme::medium()),
+        PILL_TEXT,
+    );
+    let size = vec2(galley.size().x + 32.0, 28.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        painter.rect_filled(rect, CornerRadius::same(14), rgba_color(PILL_BG));
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(14),
+            Stroke::new(1.0, PILL_BORDER),
+            StrokeKind::Inside,
+        );
+        painter.circle_filled(pos2(rect.left() + 13.0, rect.center().y), 4.0, dot_color);
+        painter.galley(
+            pos2(rect.left() + 23.0, rect.center().y - galley.size().y / 2.0),
+            galley,
+            PILL_TEXT,
+        );
+    }
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+    a11y::live(&resp);
+}
+
+fn node_pill(ui: &mut Ui, name: &str) {
+    let galley = ui.painter().layout_no_wrap(
+        name.to_string(),
+        FontId::new(12.0, egui::FontFamily::Monospace),
+        PILL_TEXT,
+    );
+    let size = vec2(galley.size().x + 20.0, 28.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        painter.rect_filled(rect, CornerRadius::same(14), rgba_color(PILL_BG));
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(14),
+            Stroke::new(1.0, PILL_BORDER),
+            StrokeKind::Inside,
+        );
+        painter.galley(
+            pos2(rect.left() + 10.0, rect.center().y - galley.size().y / 2.0),
+            galley,
+            PILL_TEXT,
+        );
+    }
+    resp.on_hover_text("Select this camera in Zoom, OBS, or your browser");
+}
+
+fn pill_button(
+    ui: &mut Ui,
+    label: &str,
+    icon: Option<Icon>,
+    active: bool,
+    enabled: bool,
+    tooltip: &str,
+) -> egui::Response {
+    let text_color = if enabled {
+        PILL_TEXT
+    } else {
+        PILL_TEXT.gamma_multiply(0.5)
+    };
+    let galley = ui.painter().layout_no_wrap(
+        label.to_string(),
+        FontId::new(12.5, theme::medium()),
+        text_color,
+    );
+    let icon_w = if icon.is_some() { 20.0 } else { 0.0 };
+    let size = vec2(galley.size().x + icon_w + 22.0, 30.0);
+    let sense = if enabled {
+        Sense::click_and_drag()
+    } else {
+        Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(size, sense);
+    if ui.is_rect_visible(rect) {
+        let bg = if active {
+            rgba_color(PILL_COMPARING)
+        } else if enabled && resp.hovered() {
+            rgba_color(PILL_HOVER)
+        } else {
+            rgba_color(PILL_BG)
+        };
+        let painter = ui.painter();
+        painter.rect_filled(rect, CornerRadius::same(15), bg);
+        let stroke = if resp.has_focus() {
+            Stroke::new(2.0, theme::palette(ui.ctx()).accent)
+        } else {
+            Stroke::new(1.0, PILL_BORDER)
+        };
+        painter.rect_stroke(rect, CornerRadius::same(15), stroke, StrokeKind::Inside);
+        let mut x = rect.left() + 11.0;
+        if let Some(ic) = icon {
+            let icon_rect =
+                Rect::from_center_size(pos2(x + 7.0, rect.center().y), Vec2::splat(14.0));
+            icons::paint(painter, icon_rect, ic, text_color);
+            x += icon_w;
+        }
+        painter.galley(
+            pos2(x, rect.center().y - galley.size().y / 2.0),
+            galley,
+            text_color,
+        );
+    }
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    resp.on_hover_text(tooltip)
+}
+
+/// UV rectangle for `ContentFit::Cover` cropping of `image_size` into `target_rect`.
+pub fn cover_uv_rect(image_size: [usize; 2], target_rect: Rect) -> Rect {
+    let img_w = image_size[0] as f32;
+    let img_h = image_size[1] as f32;
+    let dst_w = target_rect.width();
+    let dst_h = target_rect.height();
+    if img_w <= 0.0 || img_h <= 0.0 || dst_w <= 0.0 || dst_h <= 0.0 {
+        return Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+    }
+    let img_aspect = img_w / img_h;
+    let dst_aspect = dst_w / dst_h;
+    if img_aspect > dst_aspect {
+        let keep = dst_aspect / img_aspect;
+        let pad = (1.0 - keep) * 0.5;
+        Rect::from_min_max(pos2(pad, 0.0), pos2(1.0 - pad, 1.0))
+    } else {
+        let keep = img_aspect / dst_aspect;
+        let pad = (1.0 - keep) * 0.5;
+        Rect::from_min_max(pos2(0.0, pad), pos2(1.0, 1.0 - pad))
     }
 }
 
@@ -479,9 +633,9 @@ fn missing_plugin() -> Option<String> {
             "gstreamer1-plugins-base or gstreamer1.0-plugins-base",
         ),
         (
-            "gtk4paintablesink",
-            "GTK 4",
-            "gstreamer1-plugin-gtk4, gstreamer1.0-gtk4 or gst-plugin-gtk4",
+            "appsink",
+            "app sink",
+            "gstreamer1-plugins-base or gstreamer1.0-plugins-base",
         ),
     ]
     .into_iter()
@@ -491,177 +645,33 @@ fn missing_plugin() -> Option<String> {
 }
 
 #[cfg(test)]
-mod widget_tests {
+mod tests {
     use super::*;
-    use crate::gtk_test::{channel_pair, children, drain, run, type_names};
 
     #[test]
-    fn the_picture_fills_the_frame_and_is_named_for_screen_readers() {
-        run(|| {
-            let picture = build_picture();
-            assert_eq!(picture.content_fit(), gtk::ContentFit::Cover);
-            assert!(picture.hexpands() && picture.vexpands());
-            assert!(gtk::test_accessible_has_property(
-                &picture,
-                gtk::AccessibleProperty::Label
-            ));
-            assert!(gtk::test_accessible_has_property(
-                &picture,
-                gtk::AccessibleProperty::Description
-            ));
-        });
+    fn cover_uv_crops_wider_image_horizontally() {
+        let target = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 400.0));
+        let uv = cover_uv_rect([1600, 800], target);
+        assert!((uv.min.x - 0.25).abs() < 1e-5);
+        assert!((uv.max.x - 0.75).abs() < 1e-5);
+        assert_eq!(uv.min.y, 0.0);
+        assert_eq!(uv.max.y, 1.0);
     }
 
     #[test]
-    fn the_status_line_starts_as_connecting() {
-        run(|| {
-            let status = build_status_label();
-            assert_eq!(status.label(), "Connecting…");
-            assert!(status.wraps());
-            assert!(status.has_css_class("oe-preview-status"));
-        });
+    fn cover_uv_crops_taller_image_vertically() {
+        let target = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 400.0));
+        let uv = cover_uv_rect([400, 400], target);
+        assert_eq!(uv.min.x, 0.0);
+        assert_eq!(uv.max.x, 1.0);
+        assert!((uv.min.y - 0.25).abs() < 1e-5);
+        assert!((uv.max.y - 0.75).abs() < 1e-5);
     }
 
     #[test]
-    fn the_problem_notice_starts_hidden_with_text_then_two_buttons() {
-        run(|| {
-            let notice = build_problem_notice();
-            assert!(!notice.container.is_visible());
-            assert_eq!(notice.container.orientation(), gtk::Orientation::Vertical);
-            assert_eq!(notice.text.label(), "");
-
-            let rows = children(&notice.container);
-            assert_eq!(type_names(&rows), ["GtkLabel", "GtkBox"]);
-            assert_eq!(rows[0], notice.text.clone().upcast::<gtk::Widget>());
-            let buttons = children(&rows[1]);
-            assert_eq!(buttons[0], notice.retry_btn.clone().upcast::<gtk::Widget>());
-            assert_eq!(
-                buttons[1],
-                notice.restart_btn.clone().upcast::<gtk::Widget>()
-            );
-            assert_eq!(notice.retry_btn.label().as_deref(), Some("Try Again"));
-            assert_eq!(
-                notice.restart_btn.label().as_deref(),
-                Some("Restart Camera Services")
-            );
-            let warning = notice.restart_btn.tooltip_text().unwrap();
-            assert!(warning.contains("WirePlumber"), "{warning}");
-        });
-    }
-
-    #[test]
-    fn the_camera_dropdown_starts_with_a_placeholder_and_is_named() {
-        run(|| {
-            let (tx, _rx) = channel_pair();
-            let (dropdown, _handler) = build_camera_dropdown(&tx, Rc::default());
-            assert_eq!(dropdown.model().unwrap().n_items(), 1);
-            assert_eq!(dropdown.tooltip_text().as_deref(), Some("Camera"));
-            assert!(dropdown.has_css_class("oe-pill-dropdown"));
-            assert!(gtk::test_accessible_has_property(
-                &dropdown,
-                gtk::AccessibleProperty::Label
-            ));
-        });
-    }
-
-    #[test]
-    fn picking_a_camera_sends_the_id_at_that_position() {
-        run(|| {
-            let (tx, mut rx) = channel_pair();
-            let ids = Rc::new(RefCell::new(vec!["cam-a".to_string(), "cam-b".to_string()]));
-            let (dropdown, _handler) = build_camera_dropdown(&tx, ids);
-            dropdown.set_model(Some(&gtk::StringList::new(&["A", "B"])));
-            drain(&mut rx);
-            dropdown.set_selected(1);
-            let sent = drain(&mut rx);
-            assert!(
-                matches!(sent.last(), Some(GuiCommand::SelectCamera { id }) if id == "cam-b"),
-                "{sent:?}"
-            );
-        });
-    }
-
-    #[test]
-    fn picking_a_camera_with_no_known_ids_sends_nothing() {
-        run(|| {
-            let (tx, mut rx) = channel_pair();
-            let (dropdown, _handler) = build_camera_dropdown(&tx, Rc::default());
-            dropdown.set_model(Some(&gtk::StringList::new(&["A", "B"])));
-            dropdown.set_selected(1);
-            assert!(drain(&mut rx).is_empty());
-        });
-    }
-
-    #[test]
-    fn the_live_pill_starts_hidden_with_a_dot_then_its_text() {
-        run(|| {
-            let (pill, label) = build_live_pill();
-            assert!(!pill.is_visible());
-            assert!(pill.has_css_class("oe-pill"));
-            let parts = children(&pill);
-            assert_eq!(type_names(&parts), ["GtkBox", "GtkLabel"]);
-            assert!(parts[0].has_css_class("oe-live-dot"));
-            assert_eq!(parts[1], label.clone().upcast::<gtk::Widget>());
-            assert_eq!(label.label(), "Virtual camera live");
-        });
-    }
-
-    #[test]
-    fn the_compare_button_names_itself_and_hides_its_icon() {
-        run(|| {
-            let button = build_compare_button();
-            assert!(button.has_css_class("oe-pill-button"));
-            assert_eq!(
-                button.tooltip_text().as_deref(),
-                Some("View original camera feed")
-            );
-            let content = button.child().unwrap();
-            let parts = children(&content);
-            assert_eq!(type_names(&parts), ["GtkImage", "GtkLabel"]);
-            assert!(gtk::test_accessible_has_role(
-                &parts[0],
-                gtk::AccessibleRole::Presentation
-            ));
-            let text = parts[1].downcast_ref::<gtk::Label>().unwrap();
-            assert_eq!(text.label(), "Hold to Compare");
-        });
-    }
-
-    #[test]
-    fn the_node_pill_shows_the_virtual_camera_name() {
-        run(|| {
-            let pill = build_node_pill();
-            assert_eq!(pill.label(), VCAM_NODE_NAME);
-            assert!(pill.has_css_class("oe-pill") && pill.has_css_class("monospace"));
-            assert!(pill.tooltip_text().unwrap().contains("Zoom"));
-        });
-    }
-
-    #[test]
-    fn the_frame_stacks_the_picture_then_each_overlay_in_order() {
-        run(|| {
-            let (tx, _rx) = channel_pair();
-            let preview = build(&tx, Rc::default());
-            let layers = children(&preview.frame);
-            assert_eq!(
-                type_names(&layers),
-                [
-                    "GtkPicture",
-                    "GtkLabel",
-                    "GtkBox",
-                    "GtkDropDown",
-                    "GtkBox",
-                    "GtkButton",
-                    "GtkLabel"
-                ]
-            );
-            assert_eq!(
-                layers[3],
-                preview.camera_dropdown.clone().upcast::<gtk::Widget>()
-            );
-            assert_eq!(layers[5], preview.compare.clone().upcast::<gtk::Widget>());
-            assert_eq!(layers[6], preview.node_pill.clone().upcast::<gtk::Widget>());
-            assert!(preview.frame.has_css_class("oe-preview-frame"));
-        });
+    fn cover_uv_keeps_matching_aspect_full_frame() {
+        let target = Rect::from_min_size(Pos2::ZERO, vec2(640.0, 360.0));
+        let uv = cover_uv_rect([1280, 720], target);
+        assert_eq!(uv, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)));
     }
 }

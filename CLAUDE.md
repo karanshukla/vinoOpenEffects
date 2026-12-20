@@ -6,8 +6,8 @@ Guidance for Claude Code (claude.ai/code) when working in this repository.
 
 A Linux webcam effects engine (portrait blur, background replace, Studio Light,
 Center Stage, gesture reactions) published as a PipeWire virtual camera. Rust
-workspace: a daemon that owns the camera, the models and PipeWire, plus a GTK4
-GUI and a CLI that are stateless D-Bus clients. A hard fork of
+workspace: a daemon that owns the camera, the models and PipeWire, plus a VinoUI
+(egui/eframe) GUI and a CLI that are stateless D-Bus clients. A hard fork of
 `funinkina/openeffects`.
 
 User docs live in `docs/`; README.md is only the pitch, quick start and an
@@ -31,14 +31,14 @@ behaviour, update the page that owns it. How it works is in
 ```bash
 cargo build --workspace
 cargo test --workspace
-cargo test -p vinoopeneffects-core            # pure logic, no GStreamer/GTK/PipeWire
+cargo test -p vinoopeneffects-core            # pure logic, no GStreamer/GUI/PipeWire
 cargo test -p vinoopeneffects-core gesture    # one module
 
 # What CI gates on, besides tests
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo deny check
-cargo +1.92 test --workspace --no-run        # MSRV
+cargo +1.95 test --workspace --no-run        # MSRV
 ```
 
 Crate names: `vinoopeneffects-shared`, `vinoopeneffects-core`,
@@ -57,10 +57,11 @@ in an app (or the GUI preview). `vinoopeneffects-ctl doctor` checks the install.
 each one checks. The ones that bite:
 
 - `core` fails if `vinoopeneffects-core` gains a normal dependency on GStreamer,
-  GTK, libadwaita or PipeWire, or if the GUI or CLI depends on `core` or the
-  daemon. Clients talk to the daemon over D-Bus only, through `shared`.
+  GTK, libadwaita or PipeWire, if the GUI or CLI depends on `core` or the
+  daemon, or if the GUI links `gtk4`/`libadwaita`. Clients talk to the daemon
+  over D-Bus only, through `shared`.
 - `coverage` fails below 57% line coverage.
-- `msrv` builds the tests with Rust 1.92; keep it in step with `rust-version` in
+- `msrv` builds the tests with Rust 1.95; keep it in step with `rust-version` in
   `Cargo.toml`.
 - `install` runs `install.sh`/`uninstall.sh` into a scratch prefix and fails on
   any missing or leftover file, so new installed files go in both scripts.

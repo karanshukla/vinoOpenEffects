@@ -2,7 +2,7 @@ name: Release
 
 # A release is a `vN` tag on main (scripts/release.sh). This turns the tag into a
 # GitHub Release: a source bundle, the prebuilt binaries (built on the same image
-# as CI, so they need its glibc and GTK/libadwaita/GStreamer/PipeWire or newer),
+# as CI, so they need its glibc and GStreamer/PipeWire or newer),
 # install.sh (the one-line installer) and SHA256SUMS over all of them.
 
 on:

@@ -4,42 +4,40 @@ Build setup, tests, CI jobs, and releases. See [CONTRIBUTING.md](../CONTRIBUTING
 
 ## Environments
 
-Requires Rust 1.92+ (`rust-version` in `Cargo.toml`) plus GStreamer, GTK 4, libadwaita, and PipeWire development packages:
+Requires Rust 1.95+ (`rust-version` in `Cargo.toml`) plus GStreamer and PipeWire development packages:
 
 ```bash
 # Fedora (primary dev target)
 sudo dnf install gcc pkgconf-pkg-config clang-devel \
   gstreamer1-devel gstreamer1-plugins-base-devel gstreamer1-plugins-bad-free-devel \
-  gtk4-devel libadwaita-devel pipewire-devel \
+  pipewire-devel \
   gstreamer1-plugins-base gstreamer1-plugins-good
 
 # Debian / Ubuntu
 sudo apt install build-essential pkg-config libclang-dev \
   libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
-  libgtk-4-dev libadwaita-1-dev \
   libpipewire-0.3-dev libspa-0.2-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good
 
 # Arch
 sudo pacman -S --needed base-devel clang gstreamer gst-plugins-base gst-plugins-good \
-  gtk4 libadwaita pipewire
+  pipewire
 
 # openSUSE Tumbleweed
 sudo zypper install gcc pkgconf clang-devel gstreamer-devel gstreamer-plugins-base-devel \
-  gtk4-devel libadwaita-devel pipewire-devel gstreamer-plugins-good
+  pipewire-devel gstreamer-plugins-good
 ```
 
 - `clang` is needed for `bindgen` in `pipewire-sys`/`libspa-sys`.
-- The GUI requires libadwaita 1.7+; on Ubuntu 24.04 and Debian 12, build only the daemon and CLI (`cargo build -p vinoopeneffects-daemon -p vinoopeneffects-ctl`).
 - On Fedora Atomic or openSUSE Aeon, build inside a toolbox or distrobox ([install.md](install.md#fedora-atomic-and-other-image-based-distros)).
 
-For the GUI live preview, install the PipeWire source and GTK 4 sink plugins:
+For the GUI live preview, install the PipeWire source and GStreamer base (`appsink`) plugins:
 
-| Distro | PipeWire source | GTK 4 sink |
+| Distro | PipeWire source | Base plugins (`appsink`) |
 |---|---|---|
-| Fedora | `pipewire-gstreamer` | `gstreamer1-plugin-gtk4` |
-| Debian / Ubuntu | `gstreamer1.0-pipewire` | `gstreamer1.0-gtk4` |
-| Arch | `gst-plugin-pipewire` | `gst-plugin-gtk4` |
-| openSUSE | `gstreamer-plugin-pipewire` | `gstreamer-plugins-rs` |
+| Fedora | `pipewire-gstreamer` | `gstreamer1-plugins-base` |
+| Debian / Ubuntu | `gstreamer1.0-pipewire` | `gstreamer1.0-plugins-base` |
+| Arch | `gst-plugin-pipewire` | `gst-plugins-base` |
+| openSUSE | `gstreamer-plugin-pipewire` | `gstreamer-plugins-base` |
 
 To run inference and model-backed tests locally:
 
@@ -72,7 +70,7 @@ cargo test -p vinoopeneffects-core        # pure logic, no media stack
 cargo test -p vinoopeneffects-core gesture
 ```
 
-Tests do not require a camera, NPU, audio server, or running daemon. Model-backed and display-backed tests skip when unavailable; `#[ignore]`d D-Bus integration tests run against a live daemon via `cargo test -- --ignored`.
+Tests do not require a camera, NPU, display server, audio server, or running daemon. Model-backed tests skip when unavailable; `#[ignore]`d D-Bus integration tests run against a live daemon via `cargo test -- --ignored`.
 
 **Golden frames:** `core/src/effects/golden_tests.rs` pins pixel outputs of the effect chain via SHA-256 digests. Update the digest only when rendering changes intentionally.
 
@@ -84,11 +82,11 @@ Tests do not require a camera, NPU, audio server, or running daemon. Model-backe
 |---|---|
 | `fmt` | `cargo fmt --all --check` |
 | `clippy` | `cargo clippy --workspace --all-targets -- -D warnings` |
-| `test` | `cargo test --workspace` under `xvfb-run` with `VINOOPENEFFECTS_REQUIRE_DISPLAY=1` |
-| `core` | Enforces crate boundaries (`core` has no media/GUI deps; clients depend only on `shared`) and runs `core` tests |
+| `test` | `cargo test --workspace` (including headless VinoUI `egui_kittest` tests) |
+| `core` | Enforces crate boundaries (`core` has no media/GUI deps; clients depend only on `shared`; GUI has no GTK4/libadwaita) and runs `core` tests |
 | `coverage` | `cargo llvm-cov` coverage threshold and Coveralls upload |
 | `build-npu` | `cargo check` of the daemon with and without default features |
-| `msrv` | `cargo +1.92 test --workspace --no-run` |
+| `msrv` | `cargo +1.95 test --workspace --no-run` |
 | `install` | `shellcheck scripts/*.sh` plus scratch-prefix install, upgrade, and `--uninstall` / `--purge` checks |
 | `release-bundle` | Verifies `git archive` source bundle and `VINOOPENEFFECTS_VERSION` reporting |
 | `deny` | `cargo deny check` |

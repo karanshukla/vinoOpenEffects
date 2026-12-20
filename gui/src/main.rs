@@ -1,27 +1,25 @@
-#[cfg(test)]
-mod a11y_tests;
-mod about;
 mod app;
 mod config;
 mod constants;
 mod dbus_client;
-#[cfg(test)]
-mod gtk_test;
 mod models;
 mod pages;
-mod preferences;
+mod portal;
 mod preview;
-mod update;
-mod widgets;
+mod state;
+#[cfg(test)]
+mod ui_tests;
 
-use adw::glib;
-use adw::prelude::*;
-use dbus_client::{GuiCommand, UiUpdate};
+use std::sync::{Arc, mpsc as std_mpsc};
+
 use tokio::sync::mpsc;
+use vino_ui::eframe::{self, egui};
+use vino_ui::{theme, window};
 
 use constants::APP_ID;
+use dbus_client::{GuiCommand, UiUpdate};
 
-fn main() -> glib::ExitCode {
+fn main() -> eframe::Result {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -36,18 +34,44 @@ fn main() -> glib::ExitCode {
         tracing::warn!("GStreamer init failed, live preview disabled: {err}");
     }
 
-    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<GuiCommand>();
-    let (update_tx, update_rx) = async_channel::unbounded::<UiUpdate>();
-    dbus_client::spawn(cmd_rx, update_tx);
+    let config = config::GuiConfig::load_or_default();
+    let initial_size = config.initial_size();
+    let app_title_bar = window::app_title_bar();
 
-    let app = adw::Application::builder().application_id(APP_ID).build();
-    app.connect_activate(move |app| {
-        app::build_window(
-            app,
-            cmd_tx.clone(),
-            update_rx.clone(),
-            config::GuiConfig::load_or_default(),
-        )
-    });
-    app.run()
+    let viewport = window::viewport(
+        egui::ViewportBuilder::default()
+            .with_app_id(APP_ID)
+            .with_title("vinoOpenEffects")
+            .with_inner_size(initial_size)
+            .with_min_inner_size([340.0, 320.0]),
+        app_title_bar,
+    );
+
+    eframe::run_native(
+        "vinoOpenEffects",
+        eframe::NativeOptions {
+            viewport,
+            ..Default::default()
+        },
+        Box::new(move |cc| {
+            theme::install(&cc.egui_ctx);
+
+            let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<GuiCommand>();
+            let (update_tx, update_rx) = std_mpsc::channel::<UiUpdate>();
+            let wake_ctx = cc.egui_ctx.clone();
+            dbus_client::spawn(
+                cmd_rx,
+                update_tx,
+                Arc::new(move || wake_ctx.request_repaint()),
+            );
+
+            Ok(Box::new(app::VinoOpenEffectsApp::new(
+                &cc.egui_ctx,
+                cmd_tx,
+                update_rx,
+                config,
+                app_title_bar,
+            )))
+        }),
+    )
 }
