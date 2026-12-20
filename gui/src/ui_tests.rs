@@ -4,7 +4,7 @@ use std::sync::mpsc;
 
 use shared::dbus::{VariantMap, bool_value, str_value};
 use tokio::sync::mpsc as tokio_mpsc;
-use vino_ui::eframe::egui::Color32;
+use vino_ui::eframe::egui::{Color32, Role};
 use vino_ui::egui_kittest::Harness;
 use vino_ui::egui_kittest::kittest::Queryable;
 use vino_ui::theme;
@@ -161,37 +161,75 @@ fn make_harness(
 #[test]
 fn wide_effects_page_renders_preview_and_all_four_effect_sections() {
     let (h, _cmd_rx, _update_tx) = make_harness(960.0, 680.0, 1.0, |_| {});
-    assert!(h.query_by_label("Center Stage").is_some());
-    assert!(h.query_by_label("Background").is_some());
-    assert!(h.query_by_label("Studio Light").is_some());
-    assert!(h.query_by_label("Gesture Reactions").is_some());
-    assert!(h.query_by_label("Hold to compare").is_some());
-    assert!(h.query_by_label("All effects").is_some());
+    assert!(
+        h.query_by_role_and_label(Role::Switch, "Center Stage")
+            .is_some()
+    );
+    assert!(
+        h.query_by_role_and_label(Role::Switch, "Background")
+            .is_some()
+    );
+    assert!(
+        h.query_by_role_and_label(Role::Switch, "Studio Light")
+            .is_some()
+    );
+    assert!(
+        h.query_by_role_and_label(Role::Switch, "Gesture Reactions")
+            .is_some()
+    );
+    assert!(
+        h.query_by_role_and_label(Role::Button, "Hold to compare")
+            .is_some()
+    );
+    assert!(
+        h.query_by_role_and_label(Role::Switch, "All effects")
+            .is_some()
+    );
 }
 
 #[test]
 fn narrow_and_zoomed_layouts_render_cleanly_with_top_tabs() {
     let (h_narrow, _rx1, _tx1) = make_harness(520.0, 680.0, 1.0, |_| {});
-    assert!(h_narrow.query_by_label("Effects").is_some());
-    assert!(h_narrow.query_by_label("Preferences").is_some());
-    assert!(h_narrow.query_by_label("About").is_some());
+    assert!(
+        h_narrow
+            .query_by_role_and_label(Role::Tab, "Effects")
+            .is_some()
+    );
+    assert!(
+        h_narrow
+            .query_by_role_and_label(Role::Tab, "Preferences")
+            .is_some()
+    );
+    assert!(
+        h_narrow
+            .query_by_role_and_label(Role::Tab, "About")
+            .is_some()
+    );
 
     let (h_zoomed, _rx2, _tx2) = make_harness(960.0, 680.0, 2.0, |_| {});
-    assert!(h_zoomed.query_by_label("Effects").is_some());
-    assert!(h_zoomed.query_by_label("Preferences").is_some());
+    assert!(
+        h_zoomed
+            .query_by_role_and_label(Role::Tab, "Effects")
+            .is_some()
+    );
+    assert!(
+        h_zoomed
+            .query_by_role_and_label(Role::Tab, "Preferences")
+            .is_some()
+    );
 }
 
 #[test]
 fn master_effects_switch_sends_bypass_commands() {
     let (mut h, mut cmd_rx, _update_tx) = make_harness(960.0, 680.0, 1.0, |_| {});
-    h.get_by_label("All effects").click();
+    h.get_by_role_and_label(Role::Switch, "All effects").click();
     h.run_steps(2);
     assert!(matches!(
         cmd_rx.try_recv(),
         Ok(GuiCommand::SetBypass { on: true })
     ));
 
-    h.get_by_label("All effects").click();
+    h.get_by_role_and_label(Role::Switch, "All effects").click();
     h.run_steps(2);
     assert!(matches!(
         cmd_rx.try_recv(),
@@ -231,8 +269,14 @@ fn preferences_page_shows_camera_processor_models_and_startup() {
             model.name
         );
     }
-    assert!(h.query_by_label("Start at login").is_some());
-    assert!(h.query_by_label("Run in background").is_some());
+    assert!(
+        h.query_by_role_and_label(Role::Switch, "Start at login")
+            .is_some()
+    );
+    assert!(
+        h.query_by_role_and_label(Role::Switch, "Run in background")
+            .is_some()
+    );
 }
 
 #[test]

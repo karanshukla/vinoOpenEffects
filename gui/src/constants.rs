@@ -135,29 +135,24 @@ pub const REACTION_BUTTONS: &[ReactionButton] = &[
 
 /// A model listed in Preferences.
 pub struct BundledModel {
-    pub id: &'static str,
     pub name: &'static str,
     pub purpose: &'static str,
 }
 
 pub const BUNDLED_MODELS: &[BundledModel] = &[
     BundledModel {
-        id: "selfie_segmentation",
         name: "MediaPipe Selfie Segmentation",
         purpose: "Portrait blur & background replace",
     },
     BundledModel {
-        id: "yunet",
         name: "YuNet",
         purpose: "Face detection for Center Stage",
     },
     BundledModel {
-        id: "palm_detection",
         name: "MediaPipe Palm Detection",
         purpose: "Hand detection for gesture reactions",
     },
     BundledModel {
-        id: "hand_landmark",
         name: "MediaPipe Hand Landmark",
         purpose: "Hand keypoints for gesture reactions",
     },

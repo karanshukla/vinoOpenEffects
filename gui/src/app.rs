@@ -599,18 +599,19 @@ impl VinoOpenEffectsApp {
                             widgets::page_scroll(ui, "Preferences", widgets::WIDE_MAX, |ui| {
                                 preferences::show(ui, &mut self.state, &self.cmd_tx)
                             });
-                        if actions.start_delete_models && self.delete_rx.is_none() {
-                            if let Some(paths) = UserPaths::current() {
-                                self.state.deleting_models = true;
-                                let (tx, rx) = mpsc::channel();
-                                self.delete_rx = Some(rx);
-                                let ctx = ui.ctx().clone();
-                                std::thread::spawn(move || {
-                                    let res = models::delete(&paths);
-                                    let _ = tx.send(res);
-                                    ctx.request_repaint();
-                                });
-                            }
+                        if actions.start_delete_models
+                            && self.delete_rx.is_none()
+                            && let Some(paths) = UserPaths::current()
+                        {
+                            self.state.deleting_models = true;
+                            let (tx, rx) = mpsc::channel();
+                            self.delete_rx = Some(rx);
+                            let ctx = ui.ctx().clone();
+                            std::thread::spawn(move || {
+                                let res = models::delete(&paths);
+                                let _ = tx.send(res);
+                                ctx.request_repaint();
+                            });
                         }
                     }
                     Page::About => {
