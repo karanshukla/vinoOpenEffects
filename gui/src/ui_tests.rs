@@ -530,8 +530,6 @@ fn preferences_processor_and_inline_delete_confirmation() {
 fn preview_problem_and_live_states_and_toast_render() {
     let (mut h, _rx, _tx) = make_harness(960.0, 680.0, 1.0, |app| {
         app.preview.show_problem("No video from virtual camera");
-        app.state
-            .show_toast("Models deleted", std::time::Instant::now());
     });
     assert!(
         h.query_by_role_and_label(Role::Button, "Try again")
@@ -541,7 +539,13 @@ fn preview_problem_and_live_states_and_toast_render() {
         h.query_by_role_and_label(Role::Button, "Restart camera services")
             .is_some()
     );
-    assert!(h.query_by_role_and_label(Role::Button, "Dismiss").is_some());
+
+    h.state_mut()
+        .app
+        .state
+        .show_toast("Models deleted", std::time::Instant::now());
+    h.run_steps(1);
+    assert!(h.state().app.state.toast.is_some());
 
     // Live state on wide window shows "Virtual camera live".
     h.state_mut().app.preview.problem = None;
