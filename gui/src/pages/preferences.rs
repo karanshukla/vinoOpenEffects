@@ -1,13 +1,12 @@
 //! Preferences page: Camera, Processor, Models (with inline delete
 //! confirmation), and Startup.
 
-use vino_ui::eframe::egui::Ui;
+use vino_ui::eframe::egui::{self, Ui};
 use vino_ui::{Button, ChipKind, Column, Row, Tone, theme, widgets};
 
 use crate::constants::BUNDLED_MODELS;
 use crate::dbus_client::{CmdTx, GuiCommand};
-use crate::models::{self, UserPaths};
-use crate::state::{AppState, confirm_body, empty_models_subtitle};
+use crate::state::AppState;
 
 pub const KEEP_RUNNING_SUBTITLE: &str = "Keep effects active after closing this window";
 pub const KEEP_RUNNING_FORCED: &str = "Always on while Start at Login is enabled";
@@ -34,19 +33,13 @@ pub fn show(ui: &mut Ui, state: &mut AppState, cmd_tx: &CmdTx) -> PrefsActions {
         ui.add_space(12.0);
     }
 
-    let stacked = ui.available_width() < widgets::TWO_COLUMNS_FROM;
     widgets::columns(ui, |ui, column| match column {
         Column::Left => {
             show_camera_group(ui, state, cmd_tx);
-            ui.add_space(20.0);
             show_processor_group(ui, state, cmd_tx);
-            ui.add_space(20.0);
             show_startup_group(ui, state);
         }
         Column::Right => {
-            if stacked {
-                ui.add_space(20.0);
-            }
             show_models_group(ui, state, &mut actions);
         }
     });
@@ -137,30 +130,15 @@ fn show_models_group(ui: &mut Ui, state: &mut AppState, actions: &mut PrefsActio
             });
         }
 
-        let paths = UserPaths::current();
-        let (subtitle, can_delete) = match &paths {
-            Some(p) if p.has_models() => (
-                format!(
-                    "{} in {}",
-                    models::format_size(p.size()),
-                    models::tilde(&p.models)
-                ),
-                true,
-            ),
-            other => {
-                let has_system = other
-                    .as_ref()
-                    .is_some_and(|p| !models::system_dirs_with_models(p).is_empty());
-                (empty_models_subtitle(has_system).to_string(), false)
-            }
-        };
-
         if state.confirm_delete_models {
-            let system = paths
-                .as_ref()
-                .map(models::system_dirs_with_models)
-                .unwrap_or_default();
-            let body = confirm_body(&system, models::upgrade_command().is_some());
+            if !state.deleting_models
+                && !ui.ctx().text_edit_focused()
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+            {
+                state.confirm_delete_models = false;
+                return;
+            }
+            let body = state.models_disk.confirm_text.clone();
             Row::new("Delete downloaded models?")
                 .help(&body)
                 .tint(p.error_tint)
@@ -183,6 +161,8 @@ fn show_models_group(ui: &mut Ui, state: &mut AppState, actions: &mut PrefsActio
                     }
                 });
         } else {
+            let subtitle = state.models_disk.subtitle.clone();
+            let can_delete = state.models_disk.can_delete;
             Row::new("Downloaded models")
                 .help(&subtitle)
                 .show(ui, |ui, _| {
@@ -214,9 +194,16 @@ fn show_startup_group(ui: &mut Ui, state: &mut AppState) {
                     let mut on = state.start_at_login;
                     widgets::switch(ui, &mut on, "Start at login");
                     if on != state.start_at_login {
-                        state.start_at_login = on;
-                        if let Err(err) = shared::systemd::set_enabled(on) {
-                            tracing::warn!(%err, "failed to change daemon autostart");
+                        match shared::systemd::set_enabled(on) {
+                            Ok(()) => state.start_at_login = on,
+                            Err(err) => {
+                                tracing::warn!(%err, "failed to change daemon autostart");
+                                state.start_at_login = shared::systemd::is_enabled();
+                                state.show_toast(
+                                    Tone::Error,
+                                    format!("Could not update startup setting: {err}"),
+                                );
+                            }
                         }
                     }
                 });

@@ -20,6 +20,11 @@ use constants::APP_ID;
 use dbus_client::{GuiCommand, UiUpdate};
 
 fn main() -> eframe::Result {
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("vinoopeneffects {}", shared::version::VERSION);
+        return Ok(());
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -51,6 +56,11 @@ fn main() -> eframe::Result {
         "vinoOpenEffects",
         eframe::NativeOptions {
             viewport,
+            // With vsync, KWin can stall a hidden or minimized window waiting on frame callbacks.
+            glow_options: eframe::egui_glow::GlowConfiguration {
+                vsync: false,
+                ..Default::default()
+            },
             ..Default::default()
         },
         Box::new(move |cc| {

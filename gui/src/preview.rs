@@ -44,12 +44,13 @@ struct FrameSlot {
     height: usize,
     rgba: Vec<u8>,
     seq: u64,
-    error: Option<String>,
 }
 
 pub struct PreviewPlayer {
     slot: Arc<Mutex<FrameSlot>>,
+    scratch_rgba: Vec<u8>,
     pipeline: Option<gst::Pipeline>,
+    playing: bool,
     texture: Option<TextureHandle>,
     last_seq: u64,
     pub has_frames: bool,
@@ -65,7 +66,9 @@ impl PreviewPlayer {
     pub fn new(enabled: bool) -> Self {
         Self {
             slot: Arc::new(Mutex::new(FrameSlot::default())),
+            scratch_rgba: Vec::new(),
             pipeline: None,
+            playing: false,
             texture: None,
             last_seq: 0,
             has_frames: false,
@@ -78,7 +81,13 @@ impl PreviewPlayer {
     }
 
     pub fn is_running(&self) -> bool {
-        self.pipeline.is_some()
+        self.playing
+    }
+
+    fn discard_buffered_frame(&mut self) {
+        if let Ok(slot) = self.slot.lock() {
+            self.last_seq = slot.seq;
+        }
     }
 
     pub fn start(&mut self, ctx: &egui::Context) {
@@ -88,14 +97,13 @@ impl PreviewPlayer {
         self.has_frames = false;
         self.problem = None;
         self.attempt_started = Some(Instant::now());
-        if let Ok(mut slot) = self.slot.lock() {
-            slot.error = None;
-        }
+        self.discard_buffered_frame();
 
         if self.pipeline.is_none() {
             match self.build_pipeline(ctx) {
                 Ok(pipeline) => self.pipeline = Some(pipeline),
                 Err(err) => {
+                    self.playing = false;
                     self.show_problem(
                         missing_plugin().unwrap_or_else(|| format!("Preview unavailable: {err}")),
                     );
@@ -104,27 +112,35 @@ impl PreviewPlayer {
             }
         }
 
-        if let Some(pipeline) = &self.pipeline
-            && let Err(err) = pipeline.set_state(gst::State::Playing)
-        {
-            self.show_problem(format!("Could not start preview: {err}"));
+        if let Some(pipeline) = &self.pipeline {
+            match pipeline.set_state(gst::State::Playing) {
+                Ok(_) => self.playing = true,
+                Err(err) => {
+                    self.playing = false;
+                    self.show_problem(format!("Could not start preview: {err}"));
+                }
+            }
         }
     }
 
     pub fn stop(&mut self) {
         self.attempt_started = None;
+        self.playing = false;
         if let Some(pipeline) = &self.pipeline {
             let _ = pipeline.set_state(gst::State::Null);
         }
         self.has_frames = false;
+        self.discard_buffered_frame();
     }
 
     pub fn drop_pipeline(&mut self) {
         self.attempt_started = None;
+        self.playing = false;
         if let Some(pipeline) = self.pipeline.take() {
             let _ = pipeline.set_state(gst::State::Null);
         }
         self.has_frames = false;
+        self.discard_buffered_frame();
     }
 
     pub fn restart_pipeline(&mut self, ctx: &egui::Context) {
@@ -164,56 +180,68 @@ impl PreviewPlayer {
         });
     }
 
-    /// Poll for new frames, bus errors, timeouts, and service restart results.
-    pub fn poll(&mut self, ctx: &egui::Context) {
+    /// Drain a completed background service-restart result regardless of which page is open.
+    pub fn poll_restart(&mut self, ctx: &egui::Context, want_live: bool) {
         if let Some(rx) = &self.restart_rx
             && let Ok(result) = rx.try_recv()
         {
             self.restart_rx = None;
             self.restarting_services = false;
             match result {
-                Ok(()) => self.restart_pipeline(ctx),
+                Ok(()) if want_live => self.restart_pipeline(ctx),
+                Ok(()) => self.problem = None,
                 Err(err) => self.show_problem(err),
             }
         }
+    }
 
-        // Poll GStreamer bus for errors without needing a GLib main loop.
+    /// Poll for new frames, bus errors/EOS, and no-frame timeouts.
+    pub fn poll(&mut self, ctx: &egui::Context) {
+        // Poll GStreamer bus for errors/EOS without needing a GLib main loop.
         if let Some(pipeline) = &self.pipeline
             && let Some(bus) = pipeline.bus()
         {
-            while let Some(msg) = bus.pop_filtered(&[gst::MessageType::Error]) {
-                if let gst::MessageView::Error(err) = msg.view() {
-                    let text = err.error().to_string();
-                    self.drop_pipeline();
-                    let friendly = if text.contains("target not found") {
-                        "Virtual camera not found in PipeWire. Restart camera services.".to_string()
-                    } else {
-                        format!("Preview error: {text}")
-                    };
-                    self.show_problem(friendly);
-                    break;
+            while let Some(msg) =
+                bus.pop_filtered(&[gst::MessageType::Error, gst::MessageType::Eos])
+            {
+                match msg.view() {
+                    gst::MessageView::Error(err) => {
+                        let text = err.error().to_string();
+                        self.drop_pipeline();
+                        let friendly = if text.contains("target not found") {
+                            "Virtual camera not found in PipeWire. Restart camera services."
+                                .to_string()
+                        } else {
+                            format!("Preview error: {text}")
+                        };
+                        self.show_problem(friendly);
+                        break;
+                    }
+                    gst::MessageView::Eos(_) => {
+                        self.drop_pipeline();
+                        self.show_problem("No video from virtual camera");
+                        break;
+                    }
+                    _ => {}
                 }
             }
         }
 
-        // Pull latest frame from the appsink slot if sequence advanced.
-        let mut new_image = None;
-        let mut slot_err = None;
-        if let Ok(mut slot) = self.slot.lock() {
-            if let Some(err) = slot.error.take() {
-                slot_err = Some(err);
-            } else if slot.seq != self.last_seq && slot.width > 0 && slot.height > 0 {
-                self.last_seq = slot.seq;
-                new_image = Some(egui::ColorImage::from_rgba_unmultiplied(
-                    [slot.width, slot.height],
-                    &slot.rgba,
-                ));
-            }
+        // Swap out the latest RGBA buffer under the lock, then convert outside it.
+        let mut frame_dims = None;
+        if let Ok(mut slot) = self.slot.lock()
+            && slot.seq != self.last_seq
+            && slot.width > 0
+            && slot.height > 0
+            && slot.rgba.len() == slot.width * slot.height * 4
+        {
+            self.last_seq = slot.seq;
+            std::mem::swap(&mut self.scratch_rgba, &mut slot.rgba);
+            frame_dims = Some([slot.width, slot.height]);
         }
-        if let Some(err) = slot_err {
-            self.drop_pipeline();
-            self.show_problem(err);
-        } else if let Some(image) = new_image {
+
+        if let Some(dims) = frame_dims {
+            let image = egui::ColorImage::from_rgba_unmultiplied(dims, &self.scratch_rgba);
             self.has_frames = true;
             self.problem = None;
             self.attempt_started = None;
@@ -266,9 +294,23 @@ impl PreviewPlayer {
 
                     let width = frame.width() as usize;
                     let height = frame.height() as usize;
-                    let stride = frame.plane_stride()[0] as usize;
-                    let row_bytes = width * 4;
+                    if width == 0 || height == 0 {
+                        return Ok(gst::FlowSuccess::Ok);
+                    }
+                    let row_bytes = width.checked_mul(4).ok_or(gst::FlowError::Error)?;
+                    let raw_stride = frame.plane_stride()[0];
+                    if raw_stride < row_bytes as i32 {
+                        return Err(gst::FlowError::Error);
+                    }
+                    let stride = raw_stride as usize;
                     let data = frame.plane_data(0).map_err(|_| gst::FlowError::Error)?;
+                    let needed = (height - 1)
+                        .checked_mul(stride)
+                        .and_then(|n| n.checked_add(row_bytes))
+                        .ok_or(gst::FlowError::Error)?;
+                    if data.len() < needed {
+                        return Err(gst::FlowError::Error);
+                    }
 
                     if let Ok(mut guard) = slot.lock() {
                         guard.width = width;
@@ -298,14 +340,7 @@ impl PreviewPlayer {
     }
 
     /// Paint the preview canvas and its floating overlay controls into `rect`.
-    pub fn show(
-        &mut self,
-        ui: &mut Ui,
-        rect: Rect,
-        narrow: bool,
-        state: &mut AppState,
-        cmd_tx: &CmdTx,
-    ) {
+    pub fn show(&mut self, ui: &mut Ui, rect: Rect, state: &mut AppState, cmd_tx: &CmdTx) {
         let radius = CornerRadius::same(12);
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, radius, PREVIEW_BG);
@@ -314,9 +349,10 @@ impl PreviewPlayer {
             && let Some(tex) = &self.texture
         {
             let uv = cover_uv_rect(tex.resolution(), rect);
-            let mut mesh = egui::Mesh::with_texture(tex.id());
-            mesh.add_rect_with_uv(rect, uv, Color32::WHITE);
-            painter.add(egui::Shape::mesh(mesh));
+            painter.add(
+                egui::epaint::RectShape::filled(rect, radius, Color32::WHITE)
+                    .with_texture(tex.id(), uv),
+            );
         }
 
         // Subtle border around the frame.
@@ -331,15 +367,34 @@ impl PreviewPlayer {
             info
         });
 
-        // Centered status or problem notice.
+        let pad = 12.0;
+        let inner = rect.shrink(pad);
+        let compact = is_compact_preview(rect.width());
+
+        let top_rect = Rect::from_min_max(
+            inner.min,
+            pos2(inner.max.x, (inner.min.y + 34.0).min(inner.max.y)),
+        );
+        let bottom_rect = Rect::from_min_max(
+            pos2(inner.min.x, (inner.max.y - 34.0).max(inner.min.y)),
+            inner.max,
+        );
+
+        // Centered status or problem notice strictly between the top and bottom overlay bars.
+        let middle_top = (top_rect.bottom() + 6.0).min(bottom_rect.top());
+        let middle_bottom = (bottom_rect.top() - 6.0).max(middle_top);
+        let middle_rect = Rect::from_min_max(
+            pos2((inner.min.x + 12.0).min(inner.max.x), middle_top),
+            pos2((inner.max.x - 12.0).max(inner.min.x), middle_bottom),
+        );
+
         if let Some(problem) = self.problem.clone() {
-            let center_rect = rect.shrink2(vec2(24.0, 24.0));
             let mut child = ui.new_child(
                 egui::UiBuilder::new()
-                    .max_rect(center_rect)
+                    .max_rect(middle_rect)
                     .layout(Layout::top_down(Align::Center)),
             );
-            child.add_space(((center_rect.height() - 80.0) / 2.0).max(0.0));
+            child.add_space(((middle_rect.height() - 72.0) / 2.0).max(0.0));
             let lbl = child.add(
                 egui::Label::new(
                     RichText::new(&problem)
@@ -349,13 +404,22 @@ impl PreviewPlayer {
                 .wrap(),
             );
             a11y::live(&lbl);
-            child.add_space(12.0);
-            child.horizontal(|ui| {
+            child.add_space(10.0);
+            child.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                 let busy = self.restarting_services;
-                if pill_button(ui, "Try again", None, false, !busy, "Reconnect to the virtual camera").clicked() {
+                if pill_button(
+                    ui,
+                    "Try again",
+                    None,
+                    false,
+                    !busy,
+                    "Reconnect to the virtual camera",
+                )
+                .clicked()
+                {
                     self.restart_pipeline(ui.ctx());
                 }
-                ui.add_space(8.0);
                 if pill_button(
                     ui,
                     "Restart camera services",
@@ -370,41 +434,37 @@ impl PreviewPlayer {
                 }
             });
         } else if !self.has_frames {
-            let center_rect = rect.shrink2(vec2(24.0, 24.0));
             let mut child = ui.new_child(
                 egui::UiBuilder::new()
-                    .max_rect(center_rect)
-                    .layout(Layout::top_down(Align::Center)),
+                    .max_rect(middle_rect)
+                    .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
             );
-            child.add_space(((center_rect.height() - 28.0) / 2.0).max(0.0));
             child.horizontal(|ui| {
+                let text = "Connecting…";
+                let galley = ui.painter().layout_no_wrap(
+                    text.to_string(),
+                    FontId::new(13.5, theme::medium()),
+                    PREVIEW_STATUS_TEXT,
+                );
+                let content_w = 18.0 + 6.0 + galley.size().x;
+                let left_pad = ((ui.available_width() - content_w) * 0.5).max(0.0);
+                ui.add_space(left_pad);
                 widgets::spinner(ui);
                 ui.add_space(6.0);
-                ui.label(
-                    RichText::new("Connecting…")
-                        .size(13.5)
-                        .color(PREVIEW_STATUS_TEXT),
-                );
+                ui.label(RichText::new(text).size(13.5).color(PREVIEW_STATUS_TEXT));
             });
         }
 
-        let pad = 12.0;
-        let inner = rect.shrink(pad);
-
         // Top row: camera picker (left) + live pill (right).
-        let top_rect = Rect::from_min_max(
-            inner.min,
-            pos2(inner.max.x, (inner.min.y + 34.0).min(inner.max.y)),
-        );
         let mut top_ui = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(top_rect)
                 .layout(Layout::left_to_right(Align::Center)),
         );
-        camera_picker(&mut top_ui, state, cmd_tx, narrow);
+        camera_picker(&mut top_ui, state, cmd_tx, rect.width());
         top_ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if self.has_frames {
-                let text = if narrow {
+                let text = if compact {
                     "Live"
                 } else {
                     "Virtual camera live"
@@ -414,10 +474,6 @@ impl PreviewPlayer {
         });
 
         // Bottom row: Hold to compare (left) + virtual camera node pill (right).
-        let bottom_rect = Rect::from_min_max(
-            pos2(inner.min.x, (inner.max.y - 34.0).max(inner.min.y)),
-            inner.max,
-        );
         let mut bottom_ui = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(bottom_rect)
@@ -433,7 +489,9 @@ impl PreviewPlayer {
             "View original camera feed",
         );
         let key_held = compare_resp.has_focus()
-            && bottom_ui.input(|i| i.key_down(egui::Key::Space) || i.key_down(egui::Key::Enter));
+            && bottom_ui.input(|i| {
+                i.focused && (i.key_down(egui::Key::Space) || i.key_down(egui::Key::Enter))
+            });
         let pointer_held = compare_resp.is_pointer_button_down_on();
         let want_compare = compare_enabled && (pointer_held || key_held);
         if want_compare && !state.comparing {
@@ -442,7 +500,7 @@ impl PreviewPlayer {
             state.end_compare(cmd_tx);
         }
 
-        if !narrow {
+        if !compact {
             bottom_ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let name = if state.virtual_camera == "—" {
                     VCAM_NODE_NAME
@@ -455,7 +513,17 @@ impl PreviewPlayer {
     }
 }
 
-fn camera_picker(ui: &mut Ui, state: &mut AppState, cmd_tx: &CmdTx, narrow: bool) {
+/// Below this preview canvas width, shorten the live pill and hide the node pill
+/// so top and bottom overlay bars never collide.
+pub(crate) fn is_compact_preview(preview_width: f32) -> bool {
+    preview_width < 420.0
+}
+
+pub(crate) fn camera_picker_width(preview_width: f32) -> f32 {
+    (preview_width * 0.52).clamp(110.0, 210.0)
+}
+
+fn camera_picker(ui: &mut Ui, state: &mut AppState, cmd_tx: &CmdTx, preview_width: f32) {
     let selected_label = state
         .cameras
         .iter()
@@ -463,7 +531,7 @@ fn camera_picker(ui: &mut Ui, state: &mut AppState, cmd_tx: &CmdTx, narrow: bool
         .or_else(|| state.cameras.first())
         .map(|c| c.name.clone())
         .unwrap_or_else(|| "No cameras found".into());
-    let width = if narrow { 160.0 } else { 210.0 };
+    let width = camera_picker_width(preview_width);
     ui.add_enabled_ui(!state.cameras.is_empty(), |ui| {
         let resp =
             widgets::combo(ui, "preview-camera-picker", selected_label, width).show_ui(ui, |ui| {
@@ -673,5 +741,35 @@ mod tests {
         let target = Rect::from_min_size(Pos2::ZERO, vec2(640.0, 360.0));
         let uv = cover_uv_rect([1280, 720], target);
         assert_eq!(uv, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)));
+    }
+
+    #[test]
+    fn stop_clears_running_state_and_discards_buffered_frames() {
+        let mut player = PreviewPlayer::new(false);
+        player.playing = true;
+        player.has_frames = true;
+        {
+            let mut slot = player.slot.lock().unwrap();
+            slot.width = 4;
+            slot.height = 4;
+            slot.rgba = vec![255; 4 * 4 * 4];
+            slot.seq = 7;
+        }
+        assert!(player.is_running());
+
+        player.stop();
+        assert!(!player.is_running());
+        assert!(!player.has_frames);
+        assert_eq!(player.last_seq, 7);
+    }
+
+    #[test]
+    fn compact_preview_and_camera_picker_width_prevent_overlay_collision() {
+        assert!(is_compact_preview(260.0));
+        assert!(is_compact_preview(419.0));
+        assert!(!is_compact_preview(420.0));
+        assert_eq!(camera_picker_width(200.0), 110.0);
+        assert_eq!(camera_picker_width(300.0), 156.0);
+        assert_eq!(camera_picker_width(600.0), 210.0);
     }
 }

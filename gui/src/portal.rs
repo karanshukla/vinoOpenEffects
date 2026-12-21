@@ -5,12 +5,14 @@
 use std::collections::HashMap;
 use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result};
 use futures_util::StreamExt;
 use zbus::{Connection, OwnedVariant, Proxy, Variant};
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
+static TOKEN_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Blocks until the dialog closes. Returns `None` when cancelled.
 pub fn pick_image(title: &str) -> Result<Option<PathBuf>> {
@@ -52,7 +54,8 @@ fn image_filters() -> Vec<(&'static str, Vec<(u32, &'static str)>)> {
 
 async fn pick(title: &str) -> Result<Option<PathBuf>> {
     let conn = Connection::session().await?;
-    let token = format!("vinoopeneffects_{}", std::process::id());
+    let seq = TOKEN_SEQ.fetch_add(1, Ordering::Relaxed);
+    let token = format!("vinoopeneffects_{}_{seq}", std::process::id());
     let request = Proxy::new(
         &conn,
         PORTAL,

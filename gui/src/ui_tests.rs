@@ -12,11 +12,12 @@ use vino_ui::theme;
 use crate::app::{Page, VinoOpenEffectsApp};
 use crate::constants::{BG_PRESETS, BUNDLED_MODELS};
 use crate::dbus_client::{CameraInfo, GuiCommand, UiUpdate};
-use crate::pages::background::SWATCH_DARK_BORDER_ALPHA;
+use crate::pages::background::{SWATCH_DARK_BORDER_ALPHA, contrasting_ink};
 use crate::preview::{
     PILL_BG, PILL_COMPARING, PILL_HOVER, PILL_TEXT, PREVIEW_BG, PREVIEW_STATUS_TEXT,
 };
 use crate::state::parse_hex_color;
+use vino_ui::Tone;
 
 const AA_TEXT: f64 = 4.5;
 /// WCAG 1.4.11 minimum for UI component boundaries.
@@ -528,7 +529,7 @@ fn preferences_processor_and_inline_delete_confirmation() {
 
 #[test]
 fn preview_problem_and_live_states_and_toast_render() {
-    let (mut h, _rx, _tx) = make_harness(960.0, 680.0, 1.0, |app| {
+    let (mut h, _rx, _tx) = make_harness(1200.0, 720.0, 1.0, |app| {
         app.preview.show_problem("No video from virtual camera");
     });
     assert!(
@@ -543,11 +544,11 @@ fn preview_problem_and_live_states_and_toast_render() {
     h.state_mut()
         .app
         .state
-        .show_toast("Models deleted", std::time::Instant::now());
+        .show_toast(Tone::Info, "Models deleted");
     h.run_steps(1);
     assert!(h.state().app.state.toast.is_some());
 
-    // Live state on wide window shows "Virtual camera live".
+    // Wide preview shows full "Virtual camera live".
     h.state_mut().app.preview.problem = None;
     h.state_mut().app.preview.has_frames = true;
     h.run_steps(2);
@@ -555,4 +556,133 @@ fn preview_problem_and_live_states_and_toast_render() {
         h.query_by_role_and_label(Role::Label, "Virtual camera live")
             .is_some()
     );
+}
+
+#[test]
+fn wide_app_title_bar_keeps_page_title_and_master_switch_non_overlapping() {
+    let (h, _rx, _tx) = make_harness(960.0, 680.0, 1.0, |app| {
+        app.app_title_bar = true;
+    });
+    assert_eq!(
+        h.root().accesskit_node().label().as_deref(),
+        Some("vinoOpenEffects")
+    );
+    let heading = h.get_by_role_and_label(Role::Heading, "Effects").rect();
+    let switch = h.get_by_role_and_label(Role::Switch, "All effects").rect();
+    let minimise = h.get_by_role_and_label(Role::Button, "Minimise").rect();
+    let close = h.get_by_role_and_label(Role::Button, "Close").rect();
+
+    assert!(heading.width() > 20.0, "heading clipped: {heading:?}");
+    assert!(
+        heading.right() < switch.left(),
+        "heading {heading:?} overlaps switch {switch:?}"
+    );
+    assert!(
+        switch.right() < minimise.left(),
+        "switch {switch:?} overlaps window buttons {minimise:?}"
+    );
+    assert!(minimise.right() < close.left());
+}
+
+#[test]
+fn narrow_app_title_bar_shows_status_chip_tabs_and_master_switch() {
+    let (h, _rx, _tx) = make_harness(360.0, 640.0, 1.0, |app| {
+        app.app_title_bar = true;
+    });
+    let title = h
+        .get_by_role_and_label(Role::Heading, "vinoOpenEffects")
+        .rect();
+    let minimise = h.get_by_role_and_label(Role::Button, "Minimise").rect();
+    let switch = h.get_by_role_and_label(Role::Switch, "All effects").rect();
+    assert!(
+        title.right() <= minimise.left() + 1.0,
+        "narrow title {title:?} collides with window controls {minimise:?}"
+    );
+    assert!(h.query_by_label("Ready").is_some());
+    assert!(switch.top() > title.bottom());
+    assert!(h.query_by_role_and_label(Role::Tab, "Effects").is_some());
+}
+
+#[test]
+fn studio_light_sliders_have_exact_accessible_names_without_leading_space() {
+    let (mut h, _rx, update_tx) = make_harness(960.0, 1200.0, 1.0, |app| {
+        app.state.studio_light.expanded = true;
+        app.state.studio_light.enabled = true;
+        app.state.studio_light.auto_light = true;
+    });
+    let caps: VariantMap = [(
+        "inference_available".into(),
+        shared::dbus::str_array_value(&["cpu", "npu"]),
+    )]
+    .into();
+    let _ = update_tx.send(UiUpdate::Capabilities(caps));
+    h.run_steps(3);
+
+    assert!(
+        h.query_by_role_and_label(Role::Slider, "Auto light strength")
+            .is_some()
+    );
+    assert!(
+        h.query_by_role_and_label(Role::Slider, "Background brightness")
+            .is_some()
+    );
+}
+
+#[test]
+fn switching_page_ends_active_compare() {
+    let (mut h, mut cmd_rx, _tx) = make_harness(960.0, 680.0, 1.0, |app| {
+        app.state.comparing = true;
+    });
+    h.state_mut().app.page = Page::Preferences;
+    h.run_steps(2);
+
+    assert!(!h.state().app.state.comparing);
+    let cmds = drain_cmds(&mut cmd_rx);
+    assert!(
+        cmds.iter()
+            .any(|c| matches!(c, GuiCommand::SetBypass { on: false })),
+        "{cmds:?}"
+    );
+}
+
+#[test]
+fn error_toast_stays_open_until_dismissed() {
+    let (mut h, _rx, _tx) = make_harness(960.0, 680.0, 1.0, |app| {
+        app.state.show_toast(Tone::Error, "Portal unavailable");
+    });
+    assert!(h.state().app.state.toast.is_some());
+    h.get_by_role_and_label(Role::Button, "Dismiss").click();
+    h.run_steps(2);
+    assert!(h.state().app.state.toast.is_none());
+}
+
+#[test]
+fn custom_swatch_contrasting_ink_meets_aa_for_light_and_dark_colors() {
+    let samples = [
+        [0, 0, 0],
+        [255, 255, 255],
+        [255, 230, 0],
+        [24, 32, 64],
+        [128, 128, 128],
+        [240, 240, 240],
+    ];
+    for rgb in samples {
+        let fg = c32(contrasting_ink(rgb));
+        let bg = [f64::from(rgb[0]), f64::from(rgb[1]), f64::from(rgb[2]), 1.0];
+        let ratio = contrast(fg, bg);
+        assert!(
+            ratio >= AA_TEXT,
+            "ink contrast over {rgb:?} was {ratio:.2}:1"
+        );
+    }
+}
+
+#[test]
+fn master_bypass_disables_reaction_buttons_in_accessibility_tree() {
+    let (h, _rx, _tx) = make_harness(960.0, 1200.0, 1.0, |app| {
+        app.state.reactions.expanded = true;
+        app.state.bypass = true;
+    });
+    let heart = h.get_by_role_and_label(Role::Button, "Heart");
+    assert!(heart.accesskit_node().is_disabled());
 }

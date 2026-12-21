@@ -106,14 +106,52 @@ async fn run(
     wake: WakeFn,
 ) {
     loop {
+        // Don't D-Bus-activate the daemon if the GUI already asked to quit while disconnected.
+        if drain_quit_while_disconnected(&mut cmd_rx, &update_tx, &wake) {
+            break;
+        }
         match run_once(&mut cmd_rx, &update_tx, &wake).await {
             // Reconnecting would D-Bus-activate the daemon we just asked to quit.
             Ok(()) => break,
             Err(err) => {
                 tracing::warn!(%err, "lost connection to vinoopeneffects-daemon, retrying");
                 send_update(&update_tx, &wake, UiUpdate::Disconnected);
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                let sleep = tokio::time::sleep(Duration::from_secs(2));
+                tokio::pin!(sleep);
+                loop {
+                    tokio::select! {
+                        () = &mut sleep => break,
+                        cmd = cmd_rx.recv() => match cmd {
+                            Some(GuiCommand::QuitDaemon) => {
+                                send_update(&update_tx, &wake, UiUpdate::DaemonQuit);
+                                return;
+                            }
+                            None => return,
+                            Some(_) => {}
+                        }
+                    }
+                }
             }
+        }
+    }
+}
+
+/// Drain any queued commands while disconnected; returns `true` if the loop
+/// should exit (either `QuitDaemon` arrived or the channel closed).
+fn drain_quit_while_disconnected(
+    cmd_rx: &mut mpsc::UnboundedReceiver<GuiCommand>,
+    update_tx: &std_mpsc::Sender<UiUpdate>,
+    wake: &WakeFn,
+) -> bool {
+    loop {
+        match cmd_rx.try_recv() {
+            Ok(GuiCommand::QuitDaemon) => {
+                send_update(update_tx, wake, UiUpdate::DaemonQuit);
+                return true;
+            }
+            Ok(_) => {}
+            Err(mpsc::error::TryRecvError::Empty) => return false,
+            Err(mpsc::error::TryRecvError::Disconnected) => return true,
         }
     }
 }
@@ -158,11 +196,15 @@ async fn handle_command(
         Some(GuiCommand::SetInferenceProvider(provider)) => {
             if let Err(err) = daemon.set_inference_provider(&provider).await {
                 tracing::warn!(%err, provider, "SetInferenceProvider failed");
+            } else {
+                push_capabilities(daemon, update_tx, wake).await;
             }
         }
         Some(GuiCommand::RetryInference) => {
             if let Err(err) = daemon.retry_inference().await {
                 tracing::warn!(%err, "RetryInference failed");
+            } else {
+                push_capabilities(daemon, update_tx, wake).await;
             }
         }
         Some(GuiCommand::Start) => {
@@ -192,6 +234,14 @@ async fn run_once(
     let daemon = Daemon1Proxy::new(&conn).await?;
     let devices = Devices1Proxy::new(&conn).await?;
 
+    // Subscribe before taking the initial snapshot so changes during startup aren't missed.
+    let mut effect_changed = effects.receive_effect_changed().await?;
+    let mut bypass_changed = effects.receive_bypass_changed().await?;
+    let mut status_changed = daemon.receive_daemon_status_changed().await?;
+    let mut inference_changed = daemon.receive_inference_changed().await?;
+    let mut caps_changed = daemon.receive_capabilities_changed().await;
+    let mut active_cam_changed = devices.receive_active_camera_changed().await;
+
     send_update(
         update_tx,
         wake,
@@ -205,13 +255,6 @@ async fn run_once(
     send_update(update_tx, wake, UiUpdate::Status(daemon.status().await?));
     push_capabilities(&daemon, update_tx, wake).await;
     push_cameras(&devices, update_tx, wake).await;
-
-    let mut effect_changed = effects.receive_effect_changed().await?;
-    let mut bypass_changed = effects.receive_bypass_changed().await?;
-    let mut status_changed = daemon.receive_daemon_status_changed().await?;
-    let mut inference_changed = daemon.receive_inference_changed().await?;
-    let mut caps_changed = daemon.receive_capabilities_changed().await;
-    let mut active_cam_changed = devices.receive_active_camera_changed().await;
 
     loop {
         tokio::select! {

@@ -6,24 +6,24 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use shared::dbus::{
-    EFFECT_IDS, VariantMap, i32_value, u32_value, value_as_bool, value_as_i32, value_as_str_array,
-    value_as_string, value_as_u32,
+    EFFECT_IDS, VariantMap, i32_value, str_value, u32_value, value_as_bool, value_as_i32,
+    value_as_str_array, value_as_string, value_as_u32,
 };
+use vino_ui::Tone;
 
 use crate::config::GuiConfig;
 use crate::constants::{
     BG_BLUR, BG_IMAGE_PRESETS, BG_PRESETS, BG_REPLACE, BLUR_LEVELS, FRAMING_LEVELS, FRAMING_MODES,
 };
 use crate::dbus_client::{CameraInfo, CmdTx, GuiCommand, UiUpdate};
+use crate::models::{self, UserPaths};
 
-/// Trailing debounce for slider drags: one `SetParam` per pause, since each
+/// Trailing debounce for slider/color drags: one `SetParam` per pause, since each
 /// makes the daemon save, reapply the pipeline and broadcast.
 pub const SLIDER_DEBOUNCE: Duration = Duration::from_millis(120);
 /// How long after the last move daemon echoes are ignored, so a stale echo
-/// can't snap a slider back mid-drag.
+/// can't snap a slider or color picker back mid-drag.
 pub const SLIDER_ECHO_HOLDOFF: Duration = Duration::from_millis(1000);
-/// How long a transient toast remains visible.
-pub const TOAST_DURATION: Duration = Duration::from_secs(4);
 
 #[derive(Debug, Clone)]
 pub struct CenterStageState {
@@ -78,6 +78,8 @@ pub struct BackgroundState {
     pub custom_color_open: bool,
     pub preset_images: Vec<(&'static str, PathBuf)>,
     pub expanded: bool,
+    pending_color: Option<(String, Instant)>,
+    last_color_input: Option<Instant>,
 }
 
 impl Default for BackgroundState {
@@ -92,6 +94,8 @@ impl Default for BackgroundState {
             custom_color_open: false,
             preset_images: Vec::new(),
             expanded: true,
+            pending_color: None,
+            last_color_input: None,
         }
     }
 }
@@ -113,7 +117,48 @@ impl BackgroundState {
         }
     }
 
-    pub fn apply(&mut self, id: &str, params: &VariantMap) {
+    fn color_holdoff_active(&self, now: Instant) -> bool {
+        self.last_color_input
+            .is_some_and(|at| now.saturating_duration_since(at) < SLIDER_ECHO_HOLDOFF)
+    }
+
+    pub fn queue_custom_color(&mut self, hex: String, now: Instant) {
+        self.last_color_input = Some(now);
+        self.pending_color = Some((hex, now));
+    }
+
+    pub fn clear_pending_color(&mut self) {
+        self.pending_color = None;
+    }
+
+    pub fn has_pending(&self) -> bool {
+        self.pending_color.is_some()
+    }
+
+    /// Flush a debounced custom color drag once the quiet window has elapsed.
+    pub fn flush(&mut self, now: Instant, cmd_tx: &CmdTx) {
+        let ready = self
+            .pending_color
+            .as_ref()
+            .is_some_and(|(_, at)| now.saturating_duration_since(*at) >= SLIDER_DEBOUNCE);
+        if ready && let Some((hex, _)) = self.pending_color.take() {
+            let _ = cmd_tx.send(GuiCommand::SetParam {
+                id: "bg_replace".into(),
+                key: "background".into(),
+                value: str_value(&hex),
+            });
+            let _ = cmd_tx.send(GuiCommand::SetEnabled {
+                id: "bg_replace".into(),
+                on: true,
+            });
+            let _ = cmd_tx.send(GuiCommand::SetEnabled {
+                id: "portrait_blur".into(),
+                on: false,
+            });
+        }
+    }
+
+    pub fn apply(&mut self, id: &str, params: &VariantMap, now: Instant) {
         match id {
             "portrait_blur" => {
                 if let Some(on) = params.get("enabled").and_then(value_as_bool) {
@@ -127,7 +172,9 @@ impl BackgroundState {
                 if let Some(on) = params.get("enabled").and_then(value_as_bool) {
                     self.bg_enabled = on;
                 }
-                if let Some(bg) = params.get("background").and_then(value_as_string) {
+                if let Some(bg) = params.get("background").and_then(value_as_string)
+                    && !self.color_holdoff_active(now)
+                {
                     if let Some(rgb) = parse_hex_color(&bg) {
                         self.custom_color = rgb;
                     }
@@ -143,7 +190,7 @@ impl BackgroundState {
     pub fn bg_display_name(&self) -> String {
         let bg = self.background.as_str();
         if bg.starts_with('#') {
-            if let Some((label, _)) = BG_PRESETS.iter().find(|(_, h)| *h == bg) {
+            if let Some((label, _)) = BG_PRESETS.iter().find(|(_, h)| h.eq_ignore_ascii_case(bg)) {
                 (*label).into()
             } else if is_valid_hex_color(bg) {
                 "Custom color".into()
@@ -394,6 +441,54 @@ pub fn status_banner(status: &str) -> Option<StatusBanner> {
     Some(StatusBanner { title, startable })
 }
 
+/// Cached on-disk model storage summary for Preferences so rendering does not
+/// walk `~/.local/share/vinoopeneffects/models` and `~/.cache/vinoopeneffects`
+/// on every frame.
+#[derive(Debug, Clone)]
+pub struct ModelsDiskInfo {
+    pub subtitle: String,
+    pub can_delete: bool,
+    pub confirm_text: String,
+}
+
+impl Default for ModelsDiskInfo {
+    fn default() -> Self {
+        Self {
+            subtitle: empty_models_subtitle(false).to_string(),
+            can_delete: false,
+            confirm_text: confirm_body(&[], false),
+        }
+    }
+}
+
+impl ModelsDiskInfo {
+    /// Scan the user and system model directories once and build display strings.
+    pub fn probe() -> Self {
+        let paths = UserPaths::current();
+        let system = paths
+            .as_ref()
+            .map(models::system_dirs_with_models)
+            .unwrap_or_default();
+        let (subtitle, can_delete) = match &paths {
+            Some(p) if p.has_models() => (
+                format!(
+                    "{} in {}",
+                    models::format_size(p.size()),
+                    models::tilde(&p.models)
+                ),
+                true,
+            ),
+            _ => (empty_models_subtitle(!system.is_empty()).to_string(), false),
+        };
+        let confirm_text = confirm_body(&system, models::upgrade_command().is_some());
+        Self {
+            subtitle,
+            can_delete,
+            confirm_text,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct AppState {
     pub bypass: bool,
@@ -417,10 +512,11 @@ pub struct AppState {
     pub config: GuiConfig,
     pub start_at_login: bool,
     pub session_autostart_supported: bool,
+    pub models_disk: ModelsDiskInfo,
     pub confirm_delete_models: bool,
     pub deleting_models: bool,
     pub delete_error: Option<String>,
-    pub toast: Option<(String, Instant)>,
+    pub toast: Option<(Tone, String)>,
 }
 
 impl AppState {
@@ -448,6 +544,7 @@ impl AppState {
             config,
             start_at_login: false,
             session_autostart_supported: true,
+            models_disk: ModelsDiskInfo::default(),
             confirm_delete_models: false,
             deleting_models: false,
             delete_error: None,
@@ -484,17 +581,8 @@ impl AppState {
         Some(format!("Running effects on CPU: {reason}"))
     }
 
-    pub fn show_toast(&mut self, msg: impl Into<String>, now: Instant) {
-        self.toast = Some((msg.into(), now + TOAST_DURATION));
-    }
-
-    pub fn active_toast(&mut self, now: Instant) -> Option<&str> {
-        if let Some((_, until)) = &self.toast
-            && now >= *until
-        {
-            self.toast = None;
-        }
-        self.toast.as_ref().map(|(msg, _)| msg.as_str())
+    pub fn show_toast(&mut self, tone: Tone, msg: impl Into<String>) {
+        self.toast = Some((tone, msg.into()));
     }
 
     pub fn start_compare(&mut self, cmd_tx: &CmdTx) {
@@ -550,7 +638,7 @@ impl AppState {
     fn apply_effect(&mut self, id: &str, params: &VariantMap, now: Instant) {
         match id {
             "center_stage" => self.center_stage.apply(params),
-            "portrait_blur" | "bg_replace" => self.background.apply(id, params),
+            "portrait_blur" | "bg_replace" => self.background.apply(id, params, now),
             "studio_light" => self.studio_light.apply(params, now),
             "reactions" => self.reactions.apply(params),
             _ => {}
@@ -818,6 +906,7 @@ mod tests {
     #[test]
     fn background_summary_tracks_blur_and_replace() {
         let mut bg = BackgroundState::default();
+        let now = Instant::now();
         assert_eq!(bg.summary(), "Off");
 
         let blur_on: VariantMap = [
@@ -825,15 +914,49 @@ mod tests {
             ("strength".into(), u32_value(100)),
         ]
         .into();
-        bg.apply("portrait_blur", &blur_on);
+        bg.apply("portrait_blur", &blur_on, now);
         assert_eq!(bg.summary(), "Blur · High");
 
+        // Preset hex lookup must be case-insensitive.
         let replace_on: VariantMap = [
             ("enabled".into(), bool_value(true)),
-            ("background".into(), str_value("#1e1e2e")),
+            ("background".into(), str_value("#1E1E2E")),
         ]
         .into();
-        bg.apply("bg_replace", &replace_on);
+        bg.apply("bg_replace", &replace_on, now);
         assert_eq!(bg.summary(), "Replace · Charcoal");
+    }
+
+    #[test]
+    fn custom_color_debounce_and_echo_holdoff() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut bg = BackgroundState::default();
+        let t0 = Instant::now();
+        bg.background = "#123456".into();
+        bg.queue_custom_color("#123456".into(), t0);
+
+        // Before debounce window: nothing sent.
+        bg.flush(t0 + Duration::from_millis(50), &tx);
+        assert!(rx.try_recv().is_err());
+
+        // Stale echo during holdoff: ignored.
+        let stale: VariantMap = [("background".into(), str_value("#000000"))].into();
+        bg.apply("bg_replace", &stale, t0 + Duration::from_millis(200));
+        assert_eq!(bg.background, "#123456");
+
+        // After debounce window: flushed once.
+        bg.flush(t0 + SLIDER_DEBOUNCE, &tx);
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(GuiCommand::SetParam { id, key, .. }) if id == "bg_replace" && key == "background"
+        ));
+
+        // After holdoff expires: daemon echo is accepted.
+        bg.apply(
+            "bg_replace",
+            &stale,
+            t0 + SLIDER_ECHO_HOLDOFF + Duration::from_millis(1),
+        );
+        assert_eq!(bg.background, "#000000");
     }
 }

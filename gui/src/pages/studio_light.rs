@@ -4,14 +4,21 @@
 use std::time::Instant;
 
 use shared::dbus::bool_value;
-use vino_ui::eframe::egui::Ui;
-use vino_ui::{Row, a11y, widgets};
+use vino_ui::eframe::egui::{Response, Ui};
+use vino_ui::{Row, widgets};
 
 use crate::dbus_client::{CmdTx, GuiCommand};
 use crate::pages::{effect_section, sub_label};
 use crate::state::StudioLightState;
 
 pub const AUTO_LIGHT_NO_NPU: &str = "Requires an Intel NPU";
+
+fn set_accessible_name(response: Response, label: &str) -> Response {
+    response.ctx.accesskit_node_builder(response.id, |node| {
+        node.set_label(label);
+    });
+    response
+}
 
 pub fn show(ui: &mut Ui, state: &mut StudioLightState, has_npu: bool, cmd_tx: &CmdTx) {
     let summary = state.summary();
@@ -72,7 +79,7 @@ pub fn show(ui: &mut Ui, state: &mut StudioLightState, has_npu: bool, cmd_tx: &C
                     let mut val = state.auto_strength;
                     let resp = widgets::slider(
                         ui,
-                        |r| a11y::for_what(r, "Auto light strength"),
+                        |r| set_accessible_name(r, "Auto light strength"),
                         &mut val,
                         0..=100,
                         "",
@@ -90,7 +97,7 @@ pub fn show(ui: &mut Ui, state: &mut StudioLightState, has_npu: bool, cmd_tx: &C
                 let mut val = state.bg_brightness;
                 let resp = widgets::slider(
                     ui,
-                    |r| a11y::for_what(r, "Background brightness"),
+                    |r| set_accessible_name(r, "Background brightness"),
                     &mut val,
                     -100..=100,
                     "",
