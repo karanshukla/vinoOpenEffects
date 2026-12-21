@@ -5,6 +5,10 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+/// Room for a preview over 800 points wide beside the controls.
+pub const DEFAULT_SIZE: [f32; 2] = [1280.0, 760.0];
+const OLD_DEFAULT_SIZE: [f32; 2] = [960.0, 680.0];
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct GuiConfig {
@@ -53,11 +57,16 @@ impl GuiConfig {
         }
     }
 
-    /// Initial window size clamped to sane bounds, defaulting to `960 x 680`.
+    /// The saved window size clamped to sane bounds, or [`DEFAULT_SIZE`]. Closing
+    /// saves the size even if it was never changed, so [`OLD_DEFAULT_SIZE`] is
+    /// not a choice (pinned by `tests::an_untouched_old_default_size_is_replaced`).
     pub fn initial_size(&self) -> [f32; 2] {
-        let w = self.window_width.unwrap_or(960.0).clamp(340.0, 3840.0);
-        let h = self.window_height.unwrap_or(680.0).clamp(320.0, 2160.0);
-        [w, h]
+        match (self.window_width, self.window_height) {
+            (Some(w), Some(h)) if [w, h] != OLD_DEFAULT_SIZE => {
+                [w.clamp(340.0, 3840.0), h.clamp(320.0, 2160.0)]
+            }
+            _ => DEFAULT_SIZE,
+        }
     }
 }
 
@@ -66,9 +75,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_size_fits_laptop_displays() {
-        let cfg = GuiConfig::default();
-        assert_eq!(cfg.initial_size(), [960.0, 680.0]);
+    fn an_untouched_old_default_size_is_replaced() {
+        assert_eq!(GuiConfig::default().initial_size(), DEFAULT_SIZE);
+        let mut cfg = GuiConfig {
+            window_width: Some(960.0),
+            window_height: Some(680.0),
+            ..GuiConfig::default()
+        };
+        assert_eq!(cfg.initial_size(), DEFAULT_SIZE);
+        cfg.window_height = Some(700.0);
+        assert_eq!(cfg.initial_size(), [960.0, 700.0]);
     }
 
     #[test]

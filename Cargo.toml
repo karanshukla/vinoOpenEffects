@@ -24,7 +24,6 @@ zbus = { version = "6", features = ["tokio"] }
 gstreamer = "0.25.2"
 gstreamer-video = "0.25.2"
 gstreamer-app = "0.25.2"
-gstreamer-gl = "0.25.2"
 gstreamer-base = "0.25.2"
 
 pipewire = "0.10"

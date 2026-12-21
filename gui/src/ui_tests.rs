@@ -4,19 +4,21 @@ use std::sync::mpsc;
 
 use shared::dbus::{VariantMap, bool_value, str_value};
 use tokio::sync::mpsc as tokio_mpsc;
-use vino_ui::eframe::egui::{Color32, Role};
+use vino_ui::eframe::egui::{self, Color32, Role};
 use vino_ui::egui_kittest::Harness;
-use vino_ui::egui_kittest::kittest::Queryable;
+use vino_ui::egui_kittest::kittest::{NodeT, Queryable};
 use vino_ui::theme;
 
 use crate::app::{Page, VinoOpenEffectsApp};
+use crate::config::DEFAULT_SIZE;
 use crate::constants::{BG_PRESETS, BUNDLED_MODELS};
 use crate::dbus_client::{CameraInfo, GuiCommand, UiUpdate};
-use crate::pages::background::SWATCH_DARK_BORDER_ALPHA;
+use crate::pages::background::{SWATCH_DARK_BORDER_ALPHA, contrasting_ink};
 use crate::preview::{
     PILL_BG, PILL_COMPARING, PILL_HOVER, PILL_TEXT, PREVIEW_BG, PREVIEW_STATUS_TEXT,
 };
 use crate::state::parse_hex_color;
+use vino_ui::Tone;
 
 const AA_TEXT: f64 = 4.5;
 /// WCAG 1.4.11 minimum for UI component boundaries.
@@ -61,7 +63,7 @@ fn luminance(c: Rgba) -> f64 {
             ((v + 0.055) / 1.055).powf(2.4)
         }
     };
-    0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.7220 * lin(c[2])
+    0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
 }
 
 fn contrast(a: Rgba, b: Rgba) -> f64 {
@@ -368,7 +370,7 @@ fn center_stage_expand_toggle_and_options_send_commands() {
 
 #[test]
 fn background_blur_replace_swatches_and_custom_color_send_commands() {
-    let (mut h, mut cmd_rx, _tx) = make_harness(960.0, 680.0, 1.0, |_| {});
+    let (mut h, mut cmd_rx, _tx) = make_harness(960.0, 900.0, 1.0, |_| {});
     h.get_by_role_and_label(Role::Switch, "Background").click();
     h.run_steps(2);
     let cmds = drain_cmds(&mut cmd_rx);
@@ -528,7 +530,7 @@ fn preferences_processor_and_inline_delete_confirmation() {
 
 #[test]
 fn preview_problem_and_live_states_and_toast_render() {
-    let (mut h, _rx, _tx) = make_harness(960.0, 680.0, 1.0, |app| {
+    let (mut h, _rx, _tx) = make_harness(1200.0, 720.0, 1.0, |app| {
         app.preview.show_problem("No video from virtual camera");
     });
     assert!(
@@ -543,11 +545,11 @@ fn preview_problem_and_live_states_and_toast_render() {
     h.state_mut()
         .app
         .state
-        .show_toast("Models deleted", std::time::Instant::now());
+        .show_toast(Tone::Info, "Models deleted");
     h.run_steps(1);
     assert!(h.state().app.state.toast.is_some());
 
-    // Live state on wide window shows "Virtual camera live".
+    // Wide preview shows full "Virtual camera live".
     h.state_mut().app.preview.problem = None;
     h.state_mut().app.preview.has_frames = true;
     h.run_steps(2);
@@ -555,4 +557,214 @@ fn preview_problem_and_live_states_and_toast_render() {
         h.query_by_role_and_label(Role::Label, "Virtual camera live")
             .is_some()
     );
+}
+
+#[test]
+fn one_row_header_keeps_title_tabs_and_master_switch_non_overlapping() {
+    let (h, _rx, _tx) = make_harness(760.0, 680.0, 1.0, |app| {
+        app.app_title_bar = true;
+    });
+    assert_eq!(
+        h.root().accesskit_node().label().as_deref(),
+        Some("vinoOpenEffects")
+    );
+    let title = h
+        .get_by_role_and_label(Role::Heading, "vinoOpenEffects")
+        .rect();
+    let effects_tab = h.get_by_role_and_label(Role::Tab, "Effects").rect();
+    let about_tab = h.get_by_role_and_label(Role::Tab, "About").rect();
+    let switch = h.get_by_role_and_label(Role::Switch, "All effects").rect();
+    let minimise = h.get_by_role_and_label(Role::Button, "Minimise").rect();
+    let close = h.get_by_role_and_label(Role::Button, "Close").rect();
+
+    assert!(title.right() < effects_tab.left());
+    assert!(
+        about_tab.right() < switch.left(),
+        "tabs {about_tab:?} overlap switch {switch:?}"
+    );
+    assert!(
+        switch.right() < minimise.left(),
+        "switch {switch:?} overlaps window buttons {minimise:?}"
+    );
+    assert!(minimise.right() < close.left());
+}
+
+#[test]
+fn narrow_app_title_bar_shows_status_chip_tabs_and_master_switch() {
+    let (h, _rx, _tx) = make_harness(360.0, 640.0, 1.0, |app| {
+        app.app_title_bar = true;
+    });
+    let title = h
+        .get_by_role_and_label(Role::Heading, "vinoOpenEffects")
+        .rect();
+    let minimise = h.get_by_role_and_label(Role::Button, "Minimise").rect();
+    let switch = h.get_by_role_and_label(Role::Switch, "All effects").rect();
+    assert!(
+        title.right() <= minimise.left() + 1.0,
+        "narrow title {title:?} collides with window controls {minimise:?}"
+    );
+    assert!(h.query_by_label("Ready").is_some());
+    assert!(switch.top() > title.bottom());
+    assert!(h.query_by_role_and_label(Role::Tab, "Effects").is_some());
+}
+
+#[test]
+fn studio_light_sliders_have_exact_accessible_names_without_leading_space() {
+    let (mut h, _rx, update_tx) = make_harness(960.0, 1200.0, 1.0, |app| {
+        app.state.studio_light.expanded = true;
+        app.state.studio_light.enabled = true;
+        app.state.studio_light.auto_light = true;
+    });
+    let caps: VariantMap = [(
+        "inference_available".into(),
+        shared::dbus::str_array_value(&["cpu", "npu"]),
+    )]
+    .into();
+    let _ = update_tx.send(UiUpdate::Capabilities(caps));
+    h.run_steps(3);
+
+    assert!(
+        h.query_by_role_and_label(Role::Slider, "Auto light strength")
+            .is_some()
+    );
+    assert!(
+        h.query_by_role_and_label(Role::Slider, "Background brightness")
+            .is_some()
+    );
+}
+
+#[test]
+fn switching_page_ends_active_compare() {
+    let (mut h, mut cmd_rx, _tx) = make_harness(960.0, 680.0, 1.0, |app| {
+        app.state.comparing = true;
+    });
+    h.state_mut().app.page = Page::Preferences;
+    h.run_steps(2);
+
+    assert!(!h.state().app.state.comparing);
+    let cmds = drain_cmds(&mut cmd_rx);
+    assert!(
+        cmds.iter()
+            .any(|c| matches!(c, GuiCommand::SetBypass { on: false })),
+        "{cmds:?}"
+    );
+}
+
+#[test]
+fn error_toast_stays_open_until_dismissed() {
+    let (mut h, _rx, _tx) = make_harness(960.0, 680.0, 1.0, |app| {
+        app.state.show_toast(Tone::Error, "Portal unavailable");
+    });
+    assert!(h.state().app.state.toast.is_some());
+    h.get_by_role_and_label(Role::Button, "Dismiss").click();
+    h.run_steps(2);
+    assert!(h.state().app.state.toast.is_none());
+}
+
+#[test]
+fn custom_swatch_contrasting_ink_meets_aa_for_light_and_dark_colors() {
+    let samples = [
+        [0, 0, 0],
+        [255, 255, 255],
+        [255, 230, 0],
+        [24, 32, 64],
+        [128, 128, 128],
+        [240, 240, 240],
+    ];
+    for rgb in samples {
+        let fg = c32(contrasting_ink(rgb));
+        let bg = [f64::from(rgb[0]), f64::from(rgb[1]), f64::from(rgb[2]), 1.0];
+        let ratio = contrast(fg, bg);
+        assert!(
+            ratio >= AA_TEXT,
+            "ink contrast over {rgb:?} was {ratio:.2}:1"
+        );
+    }
+}
+
+#[test]
+fn master_bypass_disables_reaction_buttons_in_accessibility_tree() {
+    let (h, _rx, _tx) = make_harness(960.0, 1200.0, 1.0, |app| {
+        app.state.reactions.expanded = true;
+        app.state.bypass = true;
+    });
+    let heart = h.get_by_role_and_label(Role::Button, "Heart");
+    assert!(heart.accesskit_node().is_disabled());
+}
+
+fn preview_rect(h: &Harness<'static, TestApp>) -> egui::Rect {
+    h.get_by_role_and_label(Role::Image, "Camera preview")
+        .rect()
+}
+
+#[test]
+fn the_problem_notice_buttons_are_centred_in_the_preview() {
+    for (width, height) in [(1200.0, 700.0), (400.0, 700.0), (340.0, 700.0)] {
+        let (h, _rx, _tx) = make_harness(width, height, 1.0, |app| {
+            app.preview.show_problem("No video from virtual camera");
+        });
+        let preview = preview_rect(&h);
+        let buttons = h
+            .get_by_role_and_label(Role::Button, "Try again")
+            .rect()
+            .union(
+                h.get_by_role_and_label(Role::Button, "Restart camera services")
+                    .rect(),
+            );
+        assert!(
+            (buttons.center().x - preview.center().x).abs() < 2.0,
+            "{width} px window: buttons {buttons:?} in preview {preview:?}"
+        );
+        assert!(preview.contains_rect(buttons));
+    }
+}
+
+#[test]
+fn a_preview_problem_is_retried_when_the_effects_page_is_reopened() {
+    let (mut h, _rx, _tx) = make_harness(960.0, 680.0, 1.0, |app| {
+        app.preview.show_problem("No video from virtual camera");
+    });
+    h.state_mut().app.page = Page::Preferences;
+    h.run_steps(2);
+    h.state_mut().app.page = Page::Effects;
+    h.run_steps(2);
+    assert_eq!(h.state().app.preview.problem, None);
+}
+
+#[test]
+fn the_preview_gets_most_of_the_default_window() {
+    let [width, height] = DEFAULT_SIZE;
+    let (h, _rx, _tx) = make_harness(width, height, 1.0, |app| app.app_title_bar = true);
+    let preview = preview_rect(&h);
+    assert!(
+        preview.width() * preview.height() > 0.55 * width * height,
+        "{preview:?}"
+    );
+}
+
+#[test]
+fn a_mid_sized_window_stacks_a_full_width_preview_above_the_controls() {
+    let (h, _rx, _tx) = make_harness(800.0, 900.0, 1.0, |_| {});
+    let preview = preview_rect(&h);
+    let first = h.get_by_role_and_label(Role::Switch, "Center Stage").rect();
+    assert!(preview.width() > 700.0, "{preview:?}");
+    assert!(first.top() > preview.bottom());
+}
+
+#[test]
+fn the_controls_column_keeps_options_beside_their_labels() {
+    let [width, height] = DEFAULT_SIZE;
+    let (h, _rx, _tx) = make_harness(width, height, 1.0, |app| {
+        app.state.center_stage.enabled = true;
+        app.state.center_stage.expanded = true;
+        app.state.background.blur_enabled = true;
+    });
+    for (label, option) in [("Tracking", "Whole Group"), ("Strength", "High")] {
+        let label = h.get_by_role_and_label(Role::Label, label).rect();
+        let option = h.get_by_role_and_label(Role::RadioButton, option).rect();
+        assert!(
+            label.y_range().intersects(option.y_range()) && option.right() < width,
+            "{label:?} {option:?}"
+        );
+    }
 }

@@ -59,9 +59,9 @@ Only apps with PipeWire camera support see it:
 
 The physical webcam opens only while a consumer is actively streaming. Check `doctor`'s `camera: selected` line and the daemon journal to see if opening the device failed.
 
-### The GUI preview says "Virtual camera not found in PipeWire"
+### The GUI preview says "No video from virtual camera" or "Virtual camera not found in PipeWire"
 
-WirePlumber lost track of the node. Click **Restart Camera Services** in the preview or run `systemctl --user restart wireplumber vinoopeneffects-daemon`.
+The preview waits for the virtual camera and never shows the physical webcam in its place. If the page also says the virtual camera stopped, click **Start**. Otherwise the daemon could not open the webcam, or WirePlumber lost track of the node: click **Restart camera services** in the preview or run `systemctl --user restart wireplumber vinoopeneffects-daemon`.
 
 ### The video feed lags or frame rate drops in dim light
 

@@ -37,6 +37,7 @@ pub fn show(
             widgets::group_section(ui, |ui| {
                 widgets::small(ui, "Send now");
                 ui.add_space(6.0);
+                let enabled = ui.is_enabled();
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                     for reaction in REACTION_BUTTONS {
@@ -44,9 +45,9 @@ pub fn show(
                         if ui.is_rect_visible(rect) {
                             let painter = ui.painter();
                             let radius = CornerRadius::same(8);
-                            let fill = if resp.is_pointer_button_down_on() {
+                            let fill = if enabled && resp.is_pointer_button_down_on() {
                                 p.pressed
-                            } else if resp.hovered() {
+                            } else if enabled && resp.hovered() {
                                 p.tint
                             } else {
                                 p.field
@@ -64,17 +65,22 @@ pub fn show(
                                     rect.center(),
                                     Vec2::splat(EMOJI_ICON_SIZE),
                                 );
+                                let tint = if enabled {
+                                    Color32::WHITE
+                                } else {
+                                    Color32::WHITE.gamma_multiply(0.45)
+                                };
                                 let mut mesh = egui::Mesh::with_texture(tex.id());
                                 mesh.add_rect_with_uv(
                                     icon_rect,
                                     Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                                    Color32::WHITE,
+                                    tint,
                                 );
                                 painter.add(egui::Shape::mesh(mesh));
                             }
                         }
                         resp.widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::Role::Button, true, reaction.tooltip)
+                            egui::WidgetInfo::labeled(egui::Role::Button, enabled, reaction.tooltip)
                         });
                         if resp.on_hover_text(reaction.tooltip).clicked() {
                             let _ = cmd_tx.send(GuiCommand::TriggerReaction {
