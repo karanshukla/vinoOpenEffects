@@ -6,7 +6,7 @@ use shared::dbus::{VariantMap, bool_value, str_value};
 use tokio::sync::mpsc as tokio_mpsc;
 use vino_ui::eframe::egui::{Color32, Role};
 use vino_ui::egui_kittest::Harness;
-use vino_ui::egui_kittest::kittest::Queryable;
+use vino_ui::egui_kittest::kittest::{NodeT, Queryable};
 use vino_ui::theme;
 
 use crate::app::{Page, VinoOpenEffectsApp};
