@@ -26,6 +26,10 @@ use crate::state::AppState;
 /// PipeWire target would otherwise sit silent for pipewiresrc's own 30 s.
 const NO_FRAMES_TIMEOUT: Duration = Duration::from_secs(10);
 const NODE_REREGISTER: Duration = Duration::from_secs(2);
+/// A live preview this long without a new frame has lost the virtual camera.
+const FRAME_STALL: Duration = Duration::from_secs(3);
+const NOTICE_BUTTON_GAP: f32 = 8.0;
+const PILL_BUTTON_HEIGHT: f32 = 30.0;
 
 /// Preview frame canvas colour.
 pub(crate) const PREVIEW_BG: Color32 = Color32::from_rgb(0x0b, 0x0b, 0x0d);
@@ -54,6 +58,7 @@ pub struct PreviewPlayer {
     texture: Option<TextureHandle>,
     last_seq: u64,
     pub has_frames: bool,
+    last_frame: Option<Instant>,
     attempt_started: Option<Instant>,
     pub problem: Option<String>,
     pub restarting_services: bool,
@@ -72,6 +77,7 @@ impl PreviewPlayer {
             texture: None,
             last_seq: 0,
             has_frames: false,
+            last_frame: None,
             attempt_started: None,
             problem: None,
             restarting_services: false,
@@ -123,7 +129,14 @@ impl PreviewPlayer {
         }
     }
 
+    /// The preview went out of sight: release the camera, and forget any
+    /// problem so coming back tries again (checked by
+    /// `ui_tests::a_preview_problem_is_retried_when_the_effects_page_is_reopened`,
+    /// `tests::stopping_keeps_the_restarting_services_notice`).
     pub fn stop(&mut self) {
+        if !self.restarting_services {
+            self.problem = None;
+        }
         self.attempt_started = None;
         self.playing = false;
         if let Some(pipeline) = &self.pipeline {
@@ -243,6 +256,7 @@ impl PreviewPlayer {
         if let Some(dims) = frame_dims {
             let image = egui::ColorImage::from_rgba_unmultiplied(dims, &self.scratch_rgba);
             self.has_frames = true;
+            self.last_frame = Some(Instant::now());
             self.problem = None;
             self.attempt_started = None;
             match &mut self.texture {
@@ -254,6 +268,12 @@ impl PreviewPlayer {
             }
         }
 
+        if self.stalled(Instant::now()) {
+            self.restart_pipeline(ctx);
+        } else if self.has_frames {
+            ctx.request_repaint_after(FRAME_STALL);
+        }
+
         if let Some(started) = self.attempt_started {
             if !self.has_frames && started.elapsed() >= NO_FRAMES_TIMEOUT {
                 self.show_problem("No video from virtual camera");
@@ -263,10 +283,20 @@ impl PreviewPlayer {
         }
     }
 
+    /// Live, but the frames stopped: the daemon went away, and `pipewiresrc`
+    /// waits for its node without an error (`stream_properties`).
+    fn stalled(&self, now: Instant) -> bool {
+        self.has_frames
+            && self
+                .last_frame
+                .is_some_and(|at| now.saturating_duration_since(at) >= FRAME_STALL)
+    }
+
     /// `pipewiresrc target-object=vinoopeneffects ! videoconvert ! video/x-raw,format=RGBA ! appsink`
     fn build_pipeline(&self, ctx: &egui::Context) -> Result<gst::Pipeline, anyhow::Error> {
         let src = gst::ElementFactory::make("pipewiresrc")
             .property("target-object", VCAM_NODE_NAME)
+            .property("stream-properties", stream_properties())
             .build()?;
         let convert = gst::ElementFactory::make("videoconvert").build()?;
         let caps = gst_video::VideoCapsBuilder::new()
@@ -339,6 +369,39 @@ impl PreviewPlayer {
         Ok(pipeline)
     }
 
+    /// "Try again" and "Restart camera services", centred: side by side, or
+    /// stacked where the preview is too narrow for both.
+    fn notice_buttons(&mut self, ui: &mut Ui) {
+        const RETRY: &str = "Try again";
+        const RESTART: &str = "Restart camera services";
+        let enabled = !self.restarting_services;
+        let (mut retry, mut restart) = (false, false);
+        let mut buttons = |ui: &mut Ui| {
+            ui.spacing_mut().item_spacing = Vec2::splat(NOTICE_BUTTON_GAP);
+            let hint = "Reconnect to the virtual camera";
+            retry = pill_button(ui, RETRY, None, false, enabled, hint).clicked();
+            let hint = "Restarts WirePlumber and the camera service. Other apps may briefly lose camera or audio.";
+            restart = pill_button(ui, RESTART, None, false, enabled, hint).clicked();
+        };
+        let width =
+            pill_button_width(ui, RETRY) + NOTICE_BUTTON_GAP + pill_button_width(ui, RESTART);
+        if width <= ui.available_width() {
+            ui.allocate_ui_with_layout(
+                vec2(width, PILL_BUTTON_HEIGHT),
+                Layout::left_to_right(Align::Center),
+                buttons,
+            );
+        } else {
+            buttons(ui);
+        }
+        if retry {
+            self.restart_pipeline(ui.ctx());
+        }
+        if restart {
+            self.restart_services(ui.ctx());
+        }
+    }
+
     /// Paint the preview canvas and its floating overlay controls into `rect`.
     pub fn show(&mut self, ui: &mut Ui, rect: Rect, state: &mut AppState, cmd_tx: &CmdTx) {
         let radius = CornerRadius::same(12);
@@ -405,34 +468,7 @@ impl PreviewPlayer {
             );
             a11y::live(&lbl);
             child.add_space(10.0);
-            child.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                let busy = self.restarting_services;
-                if pill_button(
-                    ui,
-                    "Try again",
-                    None,
-                    false,
-                    !busy,
-                    "Reconnect to the virtual camera",
-                )
-                .clicked()
-                {
-                    self.restart_pipeline(ui.ctx());
-                }
-                if pill_button(
-                    ui,
-                    "Restart camera services",
-                    None,
-                    false,
-                    !busy,
-                    "Restarts WirePlumber and the camera service. Other apps may briefly lose camera or audio.",
-                )
-                .clicked()
-                {
-                    self.restart_services(ui.ctx());
-                }
-            });
+            self.notice_buttons(&mut child);
         } else if !self.has_frames {
             let mut child = ui.new_child(
                 egui::UiBuilder::new()
@@ -511,6 +547,18 @@ impl PreviewPlayer {
             });
         }
     }
+}
+
+/// Without these WirePlumber links a preview whose node is missing to the
+/// default source, the real webcam: raw video under a "live" pill, and a
+/// camera too busy for the daemon to open. Lingering, the stream waits for the
+/// node instead, and links again after the daemon restarts
+/// (pinned by `tests::the_preview_never_falls_back_to_the_real_camera`).
+fn stream_properties() -> gst::Structure {
+    gst::Structure::builder("props")
+        .field("node.dont-fallback", true)
+        .field("node.linger", true)
+        .build()
 }
 
 /// Below this preview canvas width, shorten the live pill and hide the node pill
@@ -605,6 +653,15 @@ fn node_pill(ui: &mut Ui, name: &str) {
     resp.on_hover_text("Select this camera in Zoom, OBS, or your browser");
 }
 
+/// An icon-less [`pill_button`]'s width.
+fn pill_button_width(ui: &Ui, label: &str) -> f32 {
+    let font = FontId::new(12.5, theme::medium());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font, PILL_TEXT);
+    galley.size().x + 22.0
+}
+
 fn pill_button(
     ui: &mut Ui,
     label: &str,
@@ -624,7 +681,7 @@ fn pill_button(
         text_color,
     );
     let icon_w = if icon.is_some() { 20.0 } else { 0.0 };
-    let size = vec2(galley.size().x + icon_w + 22.0, 30.0);
+    let size = vec2(galley.size().x + icon_w + 22.0, PILL_BUTTON_HEIGHT);
     let sense = if enabled {
         Sense::click_and_drag()
     } else {
@@ -715,6 +772,34 @@ fn missing_plugin() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_preview_never_falls_back_to_the_real_camera() {
+        gst::init().unwrap();
+        let props = stream_properties();
+        assert_eq!(props.get::<bool>("node.dont-fallback"), Ok(true));
+        assert_eq!(props.get::<bool>("node.linger"), Ok(true));
+    }
+
+    #[test]
+    fn stopping_keeps_the_restarting_services_notice() {
+        let mut player = PreviewPlayer::new(false);
+        player.restarting_services = true;
+        player.problem = Some("Restarting camera services…".into());
+        player.stop();
+        assert!(player.problem.is_some());
+    }
+
+    #[test]
+    fn a_live_preview_stalls_once_frames_stop() {
+        let mut player = PreviewPlayer::new(false);
+        let now = Instant::now();
+        assert!(!player.stalled(now));
+        player.has_frames = true;
+        player.last_frame = Some(now);
+        assert!(!player.stalled(now + FRAME_STALL - Duration::from_millis(1)));
+        assert!(player.stalled(now + FRAME_STALL));
+    }
 
     #[test]
     fn cover_uv_crops_wider_image_horizontally() {

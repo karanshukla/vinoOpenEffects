@@ -48,7 +48,7 @@ fn main() -> eframe::Result {
             .with_app_id(APP_ID)
             .with_title("vinoOpenEffects")
             .with_inner_size(initial_size)
-            .with_min_inner_size([340.0, 320.0]),
+            .with_min_inner_size(app::MIN_WINDOW_SIZE),
         app_title_bar,
     );
 
