@@ -75,6 +75,8 @@ pub struct BackgroundState {
     pub blur_strength: u32,
     pub background: String,
     pub custom_color: [u8; 3],
+    pub custom_hex: String,
+    pub custom_hsv: [f32; 3],
     pub custom_color_open: bool,
     pub preset_images: Vec<(&'static str, PathBuf)>,
     pub expanded: bool,
@@ -84,13 +86,16 @@ pub struct BackgroundState {
 
 impl Default for BackgroundState {
     fn default() -> Self {
+        let rgb = [0x1e, 0x1e, 0x2e];
         Self {
             blur_enabled: false,
             bg_enabled: false,
             mode: BG_BLUR.into(),
             blur_strength: 66,
             background: String::new(),
-            custom_color: [0x1e, 0x1e, 0x2e],
+            custom_color: rgb,
+            custom_hex: rgb_to_hex(rgb),
+            custom_hsv: rgb_to_hsv(rgb),
             custom_color_open: false,
             preset_images: Vec::new(),
             expanded: true,
@@ -103,6 +108,14 @@ impl Default for BackgroundState {
 impl BackgroundState {
     pub fn is_on(&self) -> bool {
         self.blur_enabled || self.bg_enabled
+    }
+
+    pub fn set_custom_rgb(&mut self, rgb: [u8; 3]) {
+        self.custom_color = rgb;
+        self.custom_hex = rgb_to_hex(rgb);
+        let [h, s, v] = rgb_to_hsv(rgb);
+        // Keep the existing hue when picking greyscale so the hue bar doesn't jump to red.
+        self.custom_hsv = [if s > 0.0 { h } else { self.custom_hsv[0] }, s, v];
     }
 
     pub fn current_mode(&self) -> &'static str {
@@ -176,7 +189,7 @@ impl BackgroundState {
                     && !self.color_holdoff_active(now)
                 {
                     if let Some(rgb) = parse_hex_color(&bg) {
-                        self.custom_color = rgb;
+                        self.set_custom_rgb(rgb);
                     }
                     self.background = bg;
                 }
@@ -728,6 +741,47 @@ pub fn rgb_to_hex(rgb: [u8; 3]) -> String {
     format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2])
 }
 
+/// Convert sRGB `[0..=255; 3]` to HSV `[h, s, v]` each in `0.0..=1.0`.
+pub fn rgb_to_hsv(rgb: [u8; 3]) -> [f32; 3] {
+    let r = f32::from(rgb[0]) / 255.0;
+    let g = f32::from(rgb[1]) / 255.0;
+    let b = f32::from(rgb[2]) / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let delta = max - min;
+    let h = if delta <= 1e-6 {
+        0.0
+    } else if (max - r).abs() <= 1e-6 {
+        ((g - b) / delta).rem_euclid(6.0) / 6.0
+    } else if (max - g).abs() <= 1e-6 {
+        ((b - r) / delta + 2.0) / 6.0
+    } else {
+        ((r - g) / delta + 4.0) / 6.0
+    };
+    let s = if max <= 1e-6 { 0.0 } else { delta / max };
+    [h, s, max]
+}
+
+/// Convert HSV `[h, s, v]` (each `0.0..=1.0`) to sRGB `[0..=255; 3]`.
+pub fn hsv_to_rgb([h, s, v]: [f32; 3]) -> [u8; 3] {
+    let h = h.rem_euclid(1.0) * 6.0;
+    let s = s.clamp(0.0, 1.0);
+    let v = v.clamp(0.0, 1.0);
+    let c = v * s;
+    let x = c * (1.0 - (h % 2.0 - 1.0).abs());
+    let m = v - c;
+    let (r, g, b) = match h.floor() as i32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let to_u8 = |ch: f32| ((ch + m).clamp(0.0, 1.0) * 255.0).round() as u8;
+    [to_u8(r), to_u8(g), to_u8(b)]
+}
+
 /// Write the bundled preset background images to the user's data dir (if not
 /// already present) and return their paths: the daemon loads backgrounds from disk.
 pub fn ensure_preset_images() -> Vec<(&'static str, PathBuf)> {
@@ -958,5 +1012,24 @@ mod tests {
             t0 + SLIDER_ECHO_HOLDOFF + Duration::from_millis(1),
         );
         assert_eq!(bg.background, "#000000");
+    }
+
+    #[test]
+    fn hsv_round_trips_across_primaries_and_neutrals() {
+        for rgb in [
+            [0, 0, 0],
+            [255, 255, 255],
+            [255, 0, 0],
+            [0, 255, 0],
+            [0, 0, 255],
+            [0x1e, 0x1e, 0x2e],
+            [0x1b, 0x3a, 0x5b],
+            [0x3b, 0x2e, 0x4a],
+        ] {
+            let back = hsv_to_rgb(rgb_to_hsv(rgb));
+            for i in 0..3 {
+                assert!(rgb[i].abs_diff(back[i]) <= 1, "rgb {rgb:?} -> {back:?}");
+            }
+        }
     }
 }

@@ -14,7 +14,7 @@ use vino_ui::{Button, Icon, Row, icons, theme, widgets};
 use crate::constants::{BG_BLUR, BG_MODES, BG_PRESETS, BG_REPLACE, BLUR_LEVELS};
 use crate::dbus_client::{CmdTx, GuiCommand};
 use crate::pages::effect_section;
-use crate::state::{BackgroundState, is_valid_hex_color, parse_hex_color, rgb_to_hex};
+use crate::state::{BackgroundState, hsv_to_rgb, is_valid_hex_color, parse_hex_color, rgb_to_hex};
 
 const IMAGE_THUMB_SIZE: Vec2 = vec2(60.0, 40.0);
 const SWATCH_SIZE: f32 = 30.0;
@@ -251,7 +251,7 @@ fn show_colors_section(ui: &mut Ui, state: &mut BackgroundState, cmd_tx: &CmdTx)
                 if resp.on_hover_text(*label).clicked() {
                     state.clear_pending_color();
                     state.background = (*hex).into();
-                    state.custom_color = rgb;
+                    state.set_custom_rgb(rgb);
                     state.bg_enabled = true;
                     state.blur_enabled = false;
                     set_background(cmd_tx, hex);
@@ -304,40 +304,167 @@ fn show_colors_section(ui: &mut Ui, state: &mut BackgroundState, cmd_tx: &CmdTx)
                 return;
             }
             ui.add_space(8.0);
-            let prev_slider_w = ui.spacing().slider_width;
-            ui.spacing_mut().slider_width = (ui.available_width() - 16.0).clamp(140.0, 220.0);
-            let mut color = Color32::from_rgb(
-                state.custom_color[0],
-                state.custom_color[1],
-                state.custom_color[2],
-            );
-            if egui::color_picker::color_picker_color32(
-                ui,
-                &mut color,
-                egui::color_picker::Alpha::Opaque,
-            ) {
-                let rgb = [color.r(), color.g(), color.b()];
+            show_inline_color_picker(ui, state, cmd_tx);
+        }
+    });
+}
+
+/// Emoji-free VinoUI inline HSV + hex color picker (avoids egui's built-in
+/// color picker which embeds `"📋"` U+1F4CB, missing from VinoUI's fonts).
+fn show_inline_color_picker(ui: &mut Ui, state: &mut BackgroundState, cmd_tx: &CmdTx) {
+    let p = theme::palette(ui.ctx());
+    let picker_w = ui.available_width().clamp(160.0, 260.0);
+    let mut hsv_changed = false;
+
+    // 2D Saturation (x) × Value (y) square for the active hue.
+    let (sv_rect, sv_resp) = ui.allocate_exact_size(vec2(picker_w, 108.0), Sense::click_and_drag());
+    if (sv_resp.clicked() || sv_resp.dragged())
+        && let Some(pos) = sv_resp.interact_pointer_pos()
+    {
+        state.custom_hsv[1] = ((pos.x - sv_rect.left()) / sv_rect.width()).clamp(0.0, 1.0);
+        state.custom_hsv[2] = (1.0 - (pos.y - sv_rect.top()) / sv_rect.height()).clamp(0.0, 1.0);
+        hsv_changed = true;
+    }
+    if ui.is_rect_visible(sv_rect) {
+        let painter = ui.painter();
+        let mut mesh = egui::Mesh::default();
+        let cols = 12usize;
+        let rows = 12usize;
+        for row in 0..=rows {
+            let v = 1.0 - (row as f32 / rows as f32);
+            let y = sv_rect.top() + sv_rect.height() * (row as f32 / rows as f32);
+            for col in 0..=cols {
+                let s = col as f32 / cols as f32;
+                let x = sv_rect.left() + sv_rect.width() * s;
+                let [r, g, b] = hsv_to_rgb([state.custom_hsv[0], s, v]);
+                mesh.colored_vertex(egui::pos2(x, y), Color32::from_rgb(r, g, b));
+            }
+        }
+        let stride = (cols + 1) as u32;
+        for row in 0..rows as u32 {
+            for col in 0..cols as u32 {
+                let tl = row * stride + col;
+                mesh.add_triangle(tl, tl + 1, tl + stride);
+                mesh.add_triangle(tl + 1, tl + stride + 1, tl + stride);
+            }
+        }
+        painter.add(egui::Shape::mesh(mesh));
+        painter.rect_stroke(
+            sv_rect,
+            CornerRadius::same(4),
+            Stroke::new(1.0, p.edge),
+            StrokeKind::Inside,
+        );
+        let marker = egui::pos2(
+            sv_rect.left() + state.custom_hsv[1] * sv_rect.width(),
+            sv_rect.top() + (1.0 - state.custom_hsv[2]) * sv_rect.height(),
+        );
+        let ink = contrasting_ink(hsv_to_rgb(state.custom_hsv));
+        painter.circle_stroke(marker, 5.5, Stroke::new(2.0, ink));
+    }
+    sv_resp.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Slider,
+            ui.is_enabled(),
+            "Color saturation and brightness",
+        )
+    });
+
+    ui.add_space(6.0);
+
+    // Horizontal rainbow Hue bar.
+    let (hue_rect, hue_resp) =
+        ui.allocate_exact_size(vec2(picker_w, 16.0), Sense::click_and_drag());
+    if (hue_resp.clicked() || hue_resp.dragged())
+        && let Some(pos) = hue_resp.interact_pointer_pos()
+    {
+        state.custom_hsv[0] = ((pos.x - hue_rect.left()) / hue_rect.width()).clamp(0.0, 1.0);
+        hsv_changed = true;
+    }
+    if ui.is_rect_visible(hue_rect) {
+        let painter = ui.painter();
+        let stops = 6usize;
+        let mut mesh = egui::Mesh::default();
+        for i in 0..=stops {
+            let t = i as f32 / stops as f32;
+            let x = hue_rect.left() + hue_rect.width() * t;
+            let [r, g, b] = hsv_to_rgb([t, 1.0, 1.0]);
+            let c = Color32::from_rgb(r, g, b);
+            mesh.colored_vertex(egui::pos2(x, hue_rect.top()), c);
+            mesh.colored_vertex(egui::pos2(x, hue_rect.bottom()), c);
+        }
+        for i in 0..stops as u32 {
+            let base = i * 2;
+            mesh.add_triangle(base, base + 2, base + 1);
+            mesh.add_triangle(base + 2, base + 3, base + 1);
+        }
+        painter.add(egui::Shape::mesh(mesh));
+        painter.rect_stroke(
+            hue_rect,
+            CornerRadius::same(4),
+            Stroke::new(1.0, p.edge),
+            StrokeKind::Inside,
+        );
+        let hx = hue_rect.left() + state.custom_hsv[0] * hue_rect.width();
+        let handle = Rect::from_center_size(egui::pos2(hx, hue_rect.center().y), vec2(6.0, 16.0));
+        painter.rect_filled(handle, CornerRadius::same(3), Color32::WHITE);
+        painter.rect_stroke(
+            handle,
+            CornerRadius::same(3),
+            Stroke::new(1.5, Color32::from_rgb(0x11, 0x12, 0x14)),
+            StrokeKind::Inside,
+        );
+    }
+    hue_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, ui.is_enabled(), "Hue"));
+
+    if hsv_changed {
+        let rgb = hsv_to_rgb(state.custom_hsv);
+        state.custom_color = rgb;
+        let hex = rgb_to_hex(rgb);
+        state.custom_hex = hex.clone();
+        state.background = hex.clone();
+        state.bg_enabled = true;
+        state.blur_enabled = false;
+        state.queue_custom_color(hex, Instant::now());
+    }
+
+    ui.add_space(6.0);
+
+    ui.horizontal_wrapped(|ui| {
+        let field_resp = ui.add(widgets::field(&mut state.custom_hex, "#1e1e2e", 92.0));
+        field_resp
+            .ctx
+            .accesskit_node_builder(field_resp.id, |node| {
+                node.set_label("Hex color");
+            });
+        if field_resp.changed() {
+            let trimmed = state.custom_hex.trim();
+            let normalized = if trimmed.starts_with('#') {
+                trimmed.to_string()
+            } else {
+                format!("#{trimmed}")
+            };
+            if let Some(rgb) = parse_hex_color(&normalized) {
                 state.custom_color = rgb;
+                let [h, s, v] = crate::state::rgb_to_hsv(rgb);
+                state.custom_hsv = [if s > 0.0 { h } else { state.custom_hsv[0] }, s, v];
                 let hex = rgb_to_hex(rgb);
                 state.background = hex.clone();
                 state.bg_enabled = true;
                 state.blur_enabled = false;
                 state.queue_custom_color(hex, Instant::now());
             }
-            ui.spacing_mut().slider_width = prev_slider_w;
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                let hex = rgb_to_hex(state.custom_color);
-                widgets::mono(ui, &hex);
-                if ui.add(Button::secondary("Apply color").small()).clicked() {
-                    state.clear_pending_color();
-                    state.background = hex.clone();
-                    state.bg_enabled = true;
-                    state.blur_enabled = false;
-                    set_background(cmd_tx, &hex);
-                    state.custom_color_open = false;
-                }
-            });
+        }
+        let hex = rgb_to_hex(state.custom_color);
+        widgets::copy_button(ui, &hex, "Background color");
+        if ui.add(Button::secondary("Apply color").small()).clicked() {
+            state.clear_pending_color();
+            state.custom_hex = hex.clone();
+            state.background = hex.clone();
+            state.bg_enabled = true;
+            state.blur_enabled = false;
+            set_background(cmd_tx, &hex);
+            state.custom_color_open = false;
         }
     });
 }

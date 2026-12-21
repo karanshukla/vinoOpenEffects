@@ -369,7 +369,7 @@ fn center_stage_expand_toggle_and_options_send_commands() {
 
 #[test]
 fn background_blur_replace_swatches_and_custom_color_send_commands() {
-    let (mut h, mut cmd_rx, _tx) = make_harness(960.0, 680.0, 1.0, |_| {});
+    let (mut h, mut cmd_rx, _tx) = make_harness(960.0, 900.0, 1.0, |_| {});
     h.get_by_role_and_label(Role::Switch, "Background").click();
     h.run_steps(2);
     let cmds = drain_cmds(&mut cmd_rx);
