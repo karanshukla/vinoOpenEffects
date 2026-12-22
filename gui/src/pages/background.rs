@@ -16,7 +16,7 @@ use crate::dbus_client::{CmdTx, GuiCommand};
 use crate::pages::effect_section;
 use crate::state::{BackgroundState, hsv_to_rgb, is_valid_hex_color, parse_hex_color, rgb_to_hex};
 
-const IMAGE_THUMB_SIZE: Vec2 = vec2(72.0, 46.0);
+const IMAGE_THUMB_SIZE: Vec2 = vec2(64.0, 42.0);
 const SWATCH_SIZE: f32 = 32.0;
 
 /// Enable the chosen mode's effect and disable the other one.
