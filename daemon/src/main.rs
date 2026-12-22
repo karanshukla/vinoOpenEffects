@@ -29,6 +29,9 @@ fn main() -> anyhow::Result<()> {
         let rest: Vec<String> = std::env::args().skip(i + 1).collect();
         return bench::run_video(&rest);
     }
+    if std::env::args().any(|a| a == pipeline::cameras::LIST_CAMERAS_ARG) {
+        return pipeline::cameras::print_cameras();
+    }
     unsafe { libc::mallopt(libc::M_ARENA_MAX, 2) };
 
     tokio::runtime::Builder::new_multi_thread()
