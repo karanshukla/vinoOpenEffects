@@ -13,7 +13,7 @@ use crate::app::{Page, VinoOpenEffectsApp};
 use crate::config::DEFAULT_SIZE;
 use crate::constants::{BG_PRESETS, BUNDLED_MODELS};
 use crate::dbus_client::{CameraInfo, GuiCommand, UiUpdate};
-use crate::pages::background::{SWATCH_DARK_BORDER_ALPHA, contrasting_ink};
+use crate::pages::background::contrasting_ink;
 use crate::preview::{
     PILL_BG, PILL_COMPARING, PILL_HOVER, PILL_TEXT, PREVIEW_BG, PREVIEW_STATUS_TEXT,
 };
@@ -97,15 +97,7 @@ fn pill_text_meets_aa_over_any_video() {
 #[test]
 fn swatch_border_stands_out_on_dark_canvas() {
     let canvas = c32(theme::DARK.bg);
-    let border = over(
-        [
-            255.0,
-            255.0,
-            255.0,
-            f64::from(SWATCH_DARK_BORDER_ALPHA) / 255.0,
-        ],
-        canvas,
-    );
+    let border = c32(theme::DARK.muted);
     let ratio = contrast(border, canvas);
     assert!(ratio >= AA_UI, "swatch border vs dark canvas {ratio:.2}:1");
     for (name, hex) in BG_PRESETS {
@@ -414,7 +406,7 @@ fn background_blur_replace_swatches_and_custom_color_send_commands() {
         "{cmds:?}"
     );
 
-    h.get_by_role_and_label(Role::Button, "Custom color")
+    h.get_by_role_and_label(Role::RadioButton, "Custom color…")
         .click();
     h.run_steps(2);
     h.get_by_role_and_label(Role::Button, "Apply color").click();

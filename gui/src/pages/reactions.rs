@@ -3,10 +3,8 @@
 
 use std::collections::HashMap;
 
-use vino_ui::eframe::egui::{
-    self, Color32, CornerRadius, Rect, Sense, Stroke, StrokeKind, TextureHandle, Ui, Vec2, vec2,
-};
-use vino_ui::{theme, widgets};
+use vino_ui::eframe::egui::{self, Color32, Rect, TextureHandle, Ui, Vec2, vec2};
+use vino_ui::{Tile, widgets};
 
 use crate::constants::REACTION_BUTTONS;
 use crate::dbus_client::{CmdTx, GuiCommand};
@@ -33,7 +31,6 @@ pub fn show(
         &mut on,
         &mut expanded,
         |ui| {
-            let p = theme::palette(ui.ctx());
             widgets::group_section(ui, |ui| {
                 widgets::small(ui, "Send now");
                 ui.add_space(6.0);
@@ -41,48 +38,23 @@ pub fn show(
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                     for reaction in REACTION_BUTTONS {
-                        let (rect, resp) = ui.allocate_exact_size(EMOJI_BTN_SIZE, Sense::click());
-                        if ui.is_rect_visible(rect) {
-                            let painter = ui.painter();
-                            let radius = CornerRadius::same(8);
-                            let fill = if enabled && resp.is_pointer_button_down_on() {
-                                p.pressed
-                            } else if enabled && resp.hovered() {
-                                p.tint
-                            } else {
-                                p.field
+                        let tile = Tile::new(EMOJI_BTN_SIZE, reaction.tooltip);
+                        let shown = tile.show(ui, |painter, rect, _| {
+                            let Some(tex) = emoji_textures.get(reaction.id) else {
+                                return;
                             };
-                            painter.rect_filled(rect, radius, fill);
-                            let stroke = if resp.has_focus() {
-                                Stroke::new(2.0, p.accent)
+                            let at =
+                                Rect::from_center_size(rect.center(), Vec2::splat(EMOJI_ICON_SIZE));
+                            let whole =
+                                Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                            let tint = if enabled {
+                                Color32::WHITE
                             } else {
-                                Stroke::new(1.0, p.rule_strong)
+                                Color32::WHITE.gamma_multiply(0.45)
                             };
-                            painter.rect_stroke(rect, radius, stroke, StrokeKind::Inside);
-
-                            if let Some(tex) = emoji_textures.get(reaction.id) {
-                                let icon_rect = Rect::from_center_size(
-                                    rect.center(),
-                                    Vec2::splat(EMOJI_ICON_SIZE),
-                                );
-                                let tint = if enabled {
-                                    Color32::WHITE
-                                } else {
-                                    Color32::WHITE.gamma_multiply(0.45)
-                                };
-                                let mut mesh = egui::Mesh::with_texture(tex.id());
-                                mesh.add_rect_with_uv(
-                                    icon_rect,
-                                    Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                                    tint,
-                                );
-                                painter.add(egui::Shape::mesh(mesh));
-                            }
-                        }
-                        resp.widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::Role::Button, enabled, reaction.tooltip)
+                            painter.image(tex.id(), at, whole, tint);
                         });
-                        if resp.on_hover_text(reaction.tooltip).clicked() {
+                        if shown.clicked() {
                             let _ = cmd_tx.send(GuiCommand::TriggerReaction {
                                 id: reaction.id.into(),
                             });
