@@ -172,7 +172,7 @@ fn source_caps(fmt: PipelineFormat) -> gst::Caps {
 /// (no camera -> `videotestsrc`, which renders any mode).
 pub fn probe_format(app: &AppState) -> PipelineFormat {
     resolve_camera(app)
-        .and_then(|info| cameras::preferred_format(&info))
+        .and_then(|info| info.format)
         .unwrap_or(PipelineFormat::DEFAULT)
 }
 
@@ -318,6 +318,7 @@ pub(crate) fn resolve_camera(app: &AppState) -> Option<cameras::CameraInfo> {
                 name: selected.to_string(),
                 path: selected.to_string(),
                 api: String::from("v4l2"),
+                format: None,
             });
         }
         warn!(

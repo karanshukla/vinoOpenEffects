@@ -28,6 +28,8 @@ const NO_FRAMES_TIMEOUT: Duration = Duration::from_secs(10);
 const NODE_REREGISTER: Duration = Duration::from_secs(2);
 /// A live preview this long without a new frame has lost the virtual camera.
 const FRAME_STALL: Duration = Duration::from_secs(3);
+/// How long quitting waits for the camera to be released.
+const RELEASE_TIMEOUT: Duration = Duration::from_millis(500);
 const NOTICE_BUTTON_GAP: f32 = 8.0;
 const PILL_BUTTON_HEIGHT: f32 = 30.0;
 
@@ -50,10 +52,67 @@ struct FrameSlot {
     seq: u64,
 }
 
+/// Starts something on its own thread and stops it there once dropped.
+/// `pipewiresrc` blocks inside its state change until the virtual camera
+/// exists, so on the UI thread a stopped daemon meant no window at all
+/// (pinned by `tests::a_start_that_blocks_never_holds_up_the_ui`).
+struct Worker {
+    _stop: mpsc::Sender<()>,
+    failure: mpsc::Receiver<String>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+impl Worker {
+    fn spawn(
+        start: impl FnOnce() -> Result<(), String> + Send + 'static,
+        stop: impl FnOnce() + Send + 'static,
+    ) -> Self {
+        let (stop_tx, stop_rx) = mpsc::channel::<()>();
+        let (failure_tx, failure) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            if let Err(err) = start() {
+                let _ = failure_tx.send(err);
+            }
+            // Returns when the `Worker` is dropped: nothing is ever sent.
+            let _ = stop_rx.recv();
+            stop();
+        });
+        Self {
+            _stop: stop_tx,
+            failure,
+            thread,
+        }
+    }
+}
+
+struct RunningPipeline {
+    pipeline: gst::Pipeline,
+    worker: Worker,
+}
+
+impl RunningPipeline {
+    fn start(pipeline: gst::Pipeline, ctx: &egui::Context) -> Self {
+        let (playing, stopping, ctx) = (pipeline.clone(), pipeline.clone(), ctx.clone());
+        let worker = Worker::spawn(
+            move || {
+                let started = playing.set_state(gst::State::Playing);
+                ctx.request_repaint();
+                started.map(|_| ()).map_err(|err| err.to_string())
+            },
+            move || {
+                let _ = stopping.set_state(gst::State::Null);
+            },
+        );
+        Self { pipeline, worker }
+    }
+}
+
 pub struct PreviewPlayer {
     slot: Arc<Mutex<FrameSlot>>,
     scratch_rgba: Vec<u8>,
-    pipeline: Option<gst::Pipeline>,
+    pipeline: Option<RunningPipeline>,
+    /// The last dropped pipeline's thread, until it has let go of the camera.
+    releasing: Option<std::thread::JoinHandle<()>>,
     playing: bool,
     texture: Option<TextureHandle>,
     last_seq: u64,
@@ -73,6 +132,7 @@ impl PreviewPlayer {
             slot: Arc::new(Mutex::new(FrameSlot::default())),
             scratch_rgba: Vec::new(),
             pipeline: None,
+            releasing: None,
             playing: false,
             texture: None,
             last_seq: 0,
@@ -105,26 +165,17 @@ impl PreviewPlayer {
         self.attempt_started = Some(Instant::now());
         self.discard_buffered_frame();
 
-        if self.pipeline.is_none() {
-            match self.build_pipeline(ctx) {
-                Ok(pipeline) => self.pipeline = Some(pipeline),
-                Err(err) => {
-                    self.playing = false;
-                    self.show_problem(
-                        missing_plugin().unwrap_or_else(|| format!("Preview unavailable: {err}")),
-                    );
-                    return;
-                }
+        self.release_pipeline();
+        match self.build_pipeline(ctx) {
+            Ok(pipeline) => {
+                self.pipeline = Some(RunningPipeline::start(pipeline, ctx));
+                self.playing = true;
             }
-        }
-
-        if let Some(pipeline) = &self.pipeline {
-            match pipeline.set_state(gst::State::Playing) {
-                Ok(_) => self.playing = true,
-                Err(err) => {
-                    self.playing = false;
-                    self.show_problem(format!("Could not start preview: {err}"));
-                }
+            Err(err) => {
+                self.playing = false;
+                self.show_problem(
+                    missing_plugin().unwrap_or_else(|| format!("Preview unavailable: {err}")),
+                );
             }
         }
     }
@@ -137,23 +188,32 @@ impl PreviewPlayer {
         if !self.restarting_services {
             self.problem = None;
         }
-        self.attempt_started = None;
-        self.playing = false;
-        if let Some(pipeline) = &self.pipeline {
-            let _ = pipeline.set_state(gst::State::Null);
-        }
-        self.has_frames = false;
-        self.discard_buffered_frame();
+        self.drop_pipeline();
     }
 
     pub fn drop_pipeline(&mut self) {
         self.attempt_started = None;
         self.playing = false;
-        if let Some(pipeline) = self.pipeline.take() {
-            let _ = pipeline.set_state(gst::State::Null);
-        }
+        self.release_pipeline();
         self.has_frames = false;
         self.discard_buffered_frame();
+    }
+
+    fn release_pipeline(&mut self) {
+        if let Some(running) = self.pipeline.take() {
+            self.releasing = Some(running.worker.thread);
+        }
+    }
+
+    /// Drop the pipeline and give its thread a moment to finish, so quitting
+    /// doesn't tear GStreamer down under it.
+    pub fn shut_down(&mut self) {
+        self.drop_pipeline();
+        let deadline = Instant::now() + RELEASE_TIMEOUT;
+        while self.releasing.as_ref().is_some_and(|t| !t.is_finished()) && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     pub fn restart_pipeline(&mut self, ctx: &egui::Context) {
@@ -211,8 +271,8 @@ impl PreviewPlayer {
     /// Poll for new frames, bus errors/EOS, and no-frame timeouts.
     pub fn poll(&mut self, ctx: &egui::Context) {
         // Poll GStreamer bus for errors/EOS without needing a GLib main loop.
-        if let Some(pipeline) = &self.pipeline
-            && let Some(bus) = pipeline.bus()
+        if let Some(running) = &self.pipeline
+            && let Some(bus) = running.pipeline.bus()
         {
             while let Some(msg) =
                 bus.pop_filtered(&[gst::MessageType::Error, gst::MessageType::Eos])
@@ -238,6 +298,14 @@ impl PreviewPlayer {
                     _ => {}
                 }
             }
+        }
+
+        // After the bus, whose error says more about the same failure.
+        if let Some(running) = &self.pipeline
+            && let Ok(err) = running.worker.failure.try_recv()
+        {
+            self.drop_pipeline();
+            self.show_problem(format!("Could not start preview: {err}"));
         }
 
         // Swap out the latest RGBA buffer under the lock, then convert outside it.
@@ -779,6 +847,27 @@ mod tests {
         let props = stream_properties();
         assert_eq!(props.get::<bool>("node.dont-fallback"), Ok(true));
         assert_eq!(props.get::<bool>("node.linger"), Ok(true));
+    }
+
+    #[test]
+    fn a_start_that_blocks_never_holds_up_the_ui() {
+        let (node_appears, node) = mpsc::channel::<()>();
+        let (stopped_tx, stopped) = mpsc::channel();
+        let worker = Worker::spawn(
+            move || {
+                let _ = node.recv();
+                Err("target not found".into())
+            },
+            move || stopped_tx.send(()).unwrap(),
+        );
+        assert!(worker.failure.try_recv().is_err());
+
+        node_appears.send(()).unwrap();
+        assert_eq!(worker.failure.recv().unwrap(), "target not found");
+        assert!(stopped.try_recv().is_err());
+
+        drop(worker);
+        stopped.recv_timeout(Duration::from_secs(10)).unwrap();
     }
 
     #[test]

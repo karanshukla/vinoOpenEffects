@@ -1,12 +1,19 @@
-use anyhow::{Context, Result, anyhow};
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+use anyhow::{Context, Result, anyhow, ensure};
 use gst::prelude::*;
 use gstreamer as gst;
+use serde::{Deserialize, Serialize};
 use tracing::warn;
 
 use super::PipelineFormat;
 use super::probe::PIPEWIRE_NODE_NAME;
 
-#[derive(Debug, Clone)]
+/// Runs the daemon as [`print_cameras`] instead.
+pub const LIST_CAMERAS_ARG: &str = "--list-cameras";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CameraInfo {
     /// The stable id saved as `app.camera.selected`: PipeWire's `node.name`,
     /// or `/dev/videoN`.
@@ -14,25 +21,52 @@ pub struct CameraInfo {
     pub name: String,
     pub path: String,
     pub api: String,
+    /// The mode the virtual camera should advertise for it, when its caps say.
+    pub format: Option<PipelineFormat>,
 }
 
+/// The cameras present now, listed by a child process. PipeWire's GStreamer
+/// plugin (seen in 1.6.2 and 1.6.12) leaves node listeners behind when a device
+/// monitor stops, and the next node change crashes the process; one left
+/// running keeps listing unplugged cameras. The child exits without stopping
+/// its monitor.
 pub fn enumerate() -> Vec<CameraInfo> {
+    list_in_child().unwrap_or_else(|err| {
+        warn!("could not list cameras: {err:#}");
+        Vec::new()
+    })
+}
+
+fn list_in_child() -> Result<Vec<CameraInfo>> {
+    // Not `current_exe()`: that path is gone once an upgrade replaces the binary.
+    let out = Command::new("/proc/self/exe")
+        .arg(LIST_CAMERAS_ARG)
+        .stdin(Stdio::null())
+        .stderr(Stdio::inherit())
+        .output()
+        .context("start the camera lister")?;
+    ensure!(out.status.success(), "camera lister: {}", out.status);
+    serde_json::from_slice(&out.stdout).context("read the camera list")
+}
+
+/// The [`LIST_CAMERAS_ARG`] child: print the cameras as JSON and exit.
+pub fn print_cameras() -> Result<()> {
+    gst::init()?;
     let monitor = gst::DeviceMonitor::new();
     let _ = monitor.add_filter(Some("Video/Source"), None);
-    if let Err(err) = monitor.start() {
-        warn!(%err, "DeviceMonitor start failed");
-        return Vec::new();
-    }
-    let devices = monitor.devices();
-    monitor.stop();
-
-    let mut cams: Vec<CameraInfo> = Vec::new();
-    for device in devices.into_iter() {
-        if let Some(info) = device_to_info(&device) {
-            cams.push(info);
-        }
-    }
-    dedup(cams)
+    monitor.start().context("DeviceMonitor start failed")?;
+    let cameras = dedup(
+        monitor
+            .devices()
+            .iter()
+            .filter_map(device_to_info)
+            .collect(),
+    );
+    let mut stdout = std::io::stdout().lock();
+    serde_json::to_writer(&mut stdout, &cameras)?;
+    stdout.flush()?;
+    // Dropping the monitor would stop it (see `enumerate`).
+    std::process::exit(0)
 }
 
 pub fn autodetect() -> Option<CameraInfo> {
@@ -99,18 +133,7 @@ fn video_device_number(path: &str) -> Option<u32> {
 /// 1. the default mode (1280x720) if the camera supports it natively
 /// 2. the mode with the area closest to the default, among modes >= 24 fps
 /// 3. the mode with the area closest to the default, regardless of fps
-pub fn preferred_format(info: &CameraInfo) -> Option<PipelineFormat> {
-    let monitor = gst::DeviceMonitor::new();
-    let _ = monitor.add_filter(Some("Video/Source"), None);
-    monitor.start().ok()?;
-    let devices = monitor.devices();
-    monitor.stop();
-
-    let device = devices
-        .into_iter()
-        .find(|d| device_to_info(d).is_some_and(|i| i.id == info.id))?;
-    let caps = device.caps()?;
-
+fn preferred_format(caps: &gst::Caps) -> Option<PipelineFormat> {
     let mut modes: Vec<(u32, u32, i32)> = Vec::new();
     for s in caps.iter() {
         let name = s.name().as_str();
@@ -272,6 +295,7 @@ fn device_to_info(device: &gst::Device) -> Option<CameraInfo> {
         name: description,
         path,
         api,
+        format: device.caps().as_ref().and_then(preferred_format),
     })
 }
 
@@ -315,6 +339,7 @@ mod tests {
             name: name.into(),
             path: path.into(),
             api: "v4l2".into(),
+            format: None,
         }
     }
 

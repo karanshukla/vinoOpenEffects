@@ -713,7 +713,7 @@ impl eframe::App for VinoOpenEffectsApp {
         if self.state.comparing {
             self.state.end_compare(&self.cmd_tx);
         }
-        self.preview.drop_pipeline();
+        self.preview.shut_down();
         if let Some([w, h]) = self.last_saved_size {
             self.state.config.window_width = Some(w);
             self.state.config.window_height = Some(h);
