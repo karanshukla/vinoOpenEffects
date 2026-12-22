@@ -9,19 +9,15 @@ use shared::dbus::{str_value, u32_value};
 use vino_ui::eframe::egui::{
     self, Color32, CornerRadius, Rect, Sense, Stroke, StrokeKind, TextureHandle, Ui, Vec2, vec2,
 };
-use vino_ui::{Button, Icon, Row, icons, theme, widgets};
+use vino_ui::{Button, Icon, Row, Tile, icons, theme, widgets};
 
 use crate::constants::{BG_BLUR, BG_MODES, BG_PRESETS, BG_REPLACE, BLUR_LEVELS};
 use crate::dbus_client::{CmdTx, GuiCommand};
 use crate::pages::effect_section;
 use crate::state::{BackgroundState, hsv_to_rgb, is_valid_hex_color, parse_hex_color, rgb_to_hex};
 
-const IMAGE_THUMB_SIZE: Vec2 = vec2(60.0, 40.0);
-const SWATCH_SIZE: f32 = 30.0;
-
-/// Swatch border alpha in dark mode so dark presets stand out >= 3:1 against
-/// the dark page canvas (checked by `ui_tests::swatch_border_stands_out_on_dark_canvas`).
-pub(crate) const SWATCH_DARK_BORDER_ALPHA: u8 = 153;
+const IMAGE_THUMB_SIZE: Vec2 = vec2(64.0, 42.0);
+const SWATCH_SIZE: f32 = 32.0;
 
 /// Enable the chosen mode's effect and disable the other one.
 pub fn set_mode(cmd_tx: &CmdTx, replace: bool) {
@@ -137,35 +133,19 @@ fn show_images_section(
             for (label, path) in &presets {
                 let path_str = path.to_string_lossy();
                 let selected = state.background == path_str.as_ref();
-                let (rect, resp) = ui.allocate_exact_size(IMAGE_THUMB_SIZE, Sense::click());
-                if ui.is_rect_visible(rect) {
-                    let painter = ui.painter();
-                    let radius = CornerRadius::same(8);
-                    let tint = if enabled {
-                        Color32::WHITE
-                    } else {
-                        Color32::WHITE.gamma_multiply(0.45)
+                let tile = Tile::new(IMAGE_THUMB_SIZE, label).selected(selected);
+                let shown = tile.show(ui, |painter, rect, radius| {
+                    let Some(tex) = preset_textures.get(label) else {
+                        return;
                     };
-                    if let Some(tex) = preset_textures.get(label) {
-                        let uv = crate::preview::cover_uv_rect(tex.resolution(), rect);
-                        painter.add(
-                            egui::epaint::RectShape::filled(rect, radius, tint)
-                                .with_texture(tex.id(), uv),
-                        );
-                    } else {
-                        painter.rect_filled(rect, radius, p.field);
-                    }
-                    let stroke = if selected || resp.has_focus() {
-                        Stroke::new(2.0, dim(p.accent, enabled))
-                    } else {
-                        Stroke::new(1.0, dim(p.edge, enabled))
-                    };
-                    painter.rect_stroke(rect, radius, stroke, StrokeKind::Inside);
-                }
-                resp.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::Role::RadioButton, enabled, selected, *label)
+                    let uv = crate::preview::cover_uv_rect(tex.resolution(), rect);
+                    let tint = dim(Color32::WHITE, enabled);
+                    painter.add(
+                        egui::epaint::RectShape::filled(rect, radius, tint)
+                            .with_texture(tex.id(), uv),
+                    );
                 });
-                if resp.on_hover_text(*label).clicked() {
+                if shown.clicked() {
                     state.clear_pending_color();
                     state.background = path_str.into_owned();
                     state.bg_enabled = true;
@@ -174,33 +154,12 @@ fn show_images_section(
                 }
             }
 
-            // "Choose image…" tile.
-            let (rect, resp) = ui.allocate_exact_size(IMAGE_THUMB_SIZE, Sense::click());
-            if ui.is_rect_visible(rect) {
-                let painter = ui.painter();
-                let radius = CornerRadius::same(8);
-                painter.rect_filled(
-                    rect,
-                    radius,
-                    if enabled && resp.hovered() {
-                        p.pressed
-                    } else {
-                        p.field
-                    },
-                );
-                let stroke = if resp.has_focus() {
-                    Stroke::new(2.0, p.accent)
-                } else {
-                    Stroke::new(1.0, dim(p.edge, enabled))
-                };
-                painter.rect_stroke(rect, radius, stroke, StrokeKind::Inside);
-                let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(16.0));
-                icons::paint(painter, icon_rect, Icon::Plus, dim(p.text, enabled));
-            }
-            resp.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, enabled, "Choose image")
+            let choose = Tile::new(IMAGE_THUMB_SIZE, "Choose image…");
+            let shown = choose.show(ui, |painter, rect, _| {
+                let at = Rect::from_center_size(rect.center(), Vec2::splat(16.0));
+                icons::paint(painter, at, Icon::Plus, dim(p.text, enabled));
             });
-            if resp.on_hover_text("Choose image…").clicked() {
+            if shown.clicked() {
                 *on_pick_image = true;
             }
         });
@@ -209,46 +168,17 @@ fn show_images_section(
 
 fn show_colors_section(ui: &mut Ui, state: &mut BackgroundState, cmd_tx: &CmdTx) {
     let p = theme::palette(ui.ctx());
-    let dark = ui.visuals().dark_mode;
     let enabled = ui.is_enabled();
     widgets::group_section(ui, |ui| {
         widgets::small(ui, "Solid colors");
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            ui.spacing_mut().item_spacing = vec2(12.0, 10.0);
             for (label, hex) in BG_PRESETS {
                 let rgb = parse_hex_color(hex).unwrap_or([0x1e, 0x1e, 0x2e]);
-                let fill = dim(Color32::from_rgb(rgb[0], rgb[1], rgb[2]), enabled);
+                let color = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
                 let selected = state.background.eq_ignore_ascii_case(hex);
-                let (rect, resp) = ui.allocate_exact_size(Vec2::splat(SWATCH_SIZE), Sense::click());
-                if ui.is_rect_visible(rect) {
-                    let painter = ui.painter();
-                    let radius = SWATCH_SIZE * 0.5;
-                    painter.circle_filled(rect.center(), radius - 1.0, fill);
-                    let border = if selected || resp.has_focus() {
-                        Stroke::new(2.0, dim(p.accent, enabled))
-                    } else if dark {
-                        Stroke::new(
-                            1.5,
-                            dim(
-                                Color32::from_rgba_unmultiplied(
-                                    255,
-                                    255,
-                                    255,
-                                    SWATCH_DARK_BORDER_ALPHA,
-                                ),
-                                enabled,
-                            ),
-                        )
-                    } else {
-                        Stroke::new(1.0, dim(p.edge, enabled))
-                    };
-                    painter.circle_stroke(rect.center(), radius - 1.0, border);
-                }
-                resp.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::Role::RadioButton, enabled, selected, *label)
-                });
-                if resp.on_hover_text(*label).clicked() {
+                if widgets::swatch(ui, color, selected, label).clicked() {
                     state.clear_pending_color();
                     state.background = (*hex).into();
                     state.set_custom_rgb(rgb);
@@ -263,35 +193,21 @@ fn show_colors_section(ui: &mut Ui, state: &mut BackgroundState, cmd_tx: &CmdTx)
                 && !BG_PRESETS
                     .iter()
                     .any(|(_, h)| h.eq_ignore_ascii_case(&state.background));
-            let custom_fill = Color32::from_rgb(
-                state.custom_color[0],
-                state.custom_color[1],
-                state.custom_color[2],
-            );
-            let (rect, resp) = ui.allocate_exact_size(Vec2::splat(SWATCH_SIZE), Sense::click());
-            if ui.is_rect_visible(rect) {
-                let painter = ui.painter();
-                let radius = SWATCH_SIZE * 0.5;
-                let swatch_fill = if is_custom { custom_fill } else { p.field };
-                painter.circle_filled(rect.center(), radius - 1.0, dim(swatch_fill, enabled));
-                let stroke = if is_custom || state.custom_color_open || resp.has_focus() {
-                    Stroke::new(2.0, dim(p.accent, enabled))
-                } else {
-                    Stroke::new(1.0, dim(p.edge, enabled))
-                };
-                painter.circle_stroke(rect.center(), radius - 1.0, stroke);
-                let icon_color = if is_custom {
+            let [r, g, b] = state.custom_color;
+            let open = is_custom || state.custom_color_open;
+            let custom = Tile::new(Vec2::splat(SWATCH_SIZE), "Custom color…").selected(open);
+            let shown = custom.show(ui, |painter, rect, radius| {
+                let ink = if is_custom {
+                    let fill = Color32::from_rgb(r, g, b);
+                    painter.rect_filled(rect, radius, dim(fill, enabled));
                     contrasting_ink(state.custom_color)
                 } else {
                     p.text
                 };
-                let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(14.0));
-                icons::paint(painter, icon_rect, Icon::Plus, dim(icon_color, enabled));
-            }
-            resp.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, enabled, "Custom color")
+                let at = Rect::from_center_size(rect.center(), Vec2::splat(14.0));
+                icons::paint(painter, at, Icon::Plus, dim(ink, enabled));
             });
-            if resp.on_hover_text("Custom color…").clicked() {
+            if shown.clicked() {
                 state.custom_color_open = !state.custom_color_open;
             }
         });

@@ -22,7 +22,7 @@ tokio.workspace = true
 zbus.workspace = true
 futures-util.workspace = true
 
-vino_ui = { package = "vino-user-interface", version = "0.7.3", features = [
+vino_ui = { package = "vino-user-interface", version = "0.8.0", features = [
     "eframe",
     "eframe-clipboard",
 ] }
@@ -33,7 +33,7 @@ image.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
-vino_ui = { package = "vino-user-interface", version = "0.7.3", features = ["kittest"] }
+vino_ui = { package = "vino-user-interface", version = "0.8.0", features = ["kittest"] }
 
 [build-dependencies]
 zbus = { version = "6", features = ["tokio"] }

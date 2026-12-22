@@ -1,5 +1,6 @@
 //! Headless VinoUI widget, layout-breakpoint, and WCAG AA accessibility tests.
 
+use std::path::PathBuf;
 use std::sync::mpsc;
 
 use shared::dbus::{VariantMap, bool_value, str_value};
@@ -11,9 +12,9 @@ use vino_ui::theme;
 
 use crate::app::{Page, VinoOpenEffectsApp};
 use crate::config::DEFAULT_SIZE;
-use crate::constants::{BG_PRESETS, BUNDLED_MODELS};
+use crate::constants::{BG_IMAGE_PRESETS, BG_PRESETS, BUNDLED_MODELS};
 use crate::dbus_client::{CameraInfo, GuiCommand, UiUpdate};
-use crate::pages::background::{SWATCH_DARK_BORDER_ALPHA, contrasting_ink};
+use crate::pages::background::contrasting_ink;
 use crate::preview::{
     PILL_BG, PILL_COMPARING, PILL_HOVER, PILL_TEXT, PREVIEW_BG, PREVIEW_STATUS_TEXT,
 };
@@ -97,15 +98,7 @@ fn pill_text_meets_aa_over_any_video() {
 #[test]
 fn swatch_border_stands_out_on_dark_canvas() {
     let canvas = c32(theme::DARK.bg);
-    let border = over(
-        [
-            255.0,
-            255.0,
-            255.0,
-            f64::from(SWATCH_DARK_BORDER_ALPHA) / 255.0,
-        ],
-        canvas,
-    );
+    let border = c32(theme::DARK.muted);
     let ratio = contrast(border, canvas);
     assert!(ratio >= AA_UI, "swatch border vs dark canvas {ratio:.2}:1");
     for (name, hex) in BG_PRESETS {
@@ -414,7 +407,7 @@ fn background_blur_replace_swatches_and_custom_color_send_commands() {
         "{cmds:?}"
     );
 
-    h.get_by_role_and_label(Role::Button, "Custom color")
+    h.get_by_role_and_label(Role::RadioButton, "Custom color…")
         .click();
     h.run_steps(2);
     h.get_by_role_and_label(Role::Button, "Apply color").click();
@@ -425,6 +418,44 @@ fn background_blur_replace_swatches_and_custom_color_send_commands() {
             .any(|c| matches!(c, GuiCommand::SetParam { id, key, .. } if id == "bg_replace" && key == "background")),
         "{cmds:?}"
     );
+}
+
+#[test]
+fn a_picked_background_image_is_sent_and_marked() {
+    let (mut h, mut cmd_rx, _tx) = make_harness(960.0, 900.0, 1.0, |app| {
+        app.state.background.preset_images = BG_IMAGE_PRESETS
+            .iter()
+            .map(|preset| (preset.label, PathBuf::from("/presets").join(preset.file)))
+            .collect();
+    });
+    h.get_by_role_and_label(Role::Switch, "Background").click();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::RadioButton, "Replace")
+        .click();
+    h.run_steps(2);
+    drain_cmds(&mut cmd_rx);
+
+    let picked = &BG_IMAGE_PRESETS[1];
+    h.get_by_role_and_label(Role::RadioButton, picked.label)
+        .click();
+    h.run_steps(2);
+    let path = format!("/presets/{}", picked.file);
+    let cmds = drain_cmds(&mut cmd_rx);
+    assert!(
+        cmds.iter().any(|c| matches!(
+            c,
+            GuiCommand::SetParam { id, key, value }
+                if id == "bg_replace"
+                    && key == "background"
+                    && shared::dbus::value_as_string(value).as_deref() == Some(path.as_str())
+        )),
+        "{cmds:?}"
+    );
+    for preset in BG_IMAGE_PRESETS {
+        let tile = h.get_by_role_and_label(Role::RadioButton, preset.label);
+        let on = tile.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True);
+        assert_eq!(on, preset.label == picked.label, "{}", preset.label);
+    }
 }
 
 #[test]
