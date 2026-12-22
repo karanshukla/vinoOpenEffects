@@ -11,12 +11,14 @@
 
 Local webcam effects for Linux running on Intel NPU or CPU. It creates a **vinoOpenEffects Virtual Camera** in PipeWire for apps like Zoom, OBS, and browsers.
 
+Based on [openeffects](https://github.com/funinkina/openeffects) by Aryan Kushwaha, with Intel NPU support added and lower CPU and battery usage.
+
 - Portrait blur and background replacement (solid color or custom image)
 - Studio Light to brighten and adjust contrast on your face separately from the background
 - Center Stage to crop and zoom automatically for one person or a group
 - Emoji reactions from the GUI, CLI, or hand gestures (thumbs up, thumbs down, heart, or wave)
 
-Everything runs locally, and the physical webcam only opens while an app is actively reading from the virtual camera. Forked from [funinkina/openeffects](https://github.com/funinkina/openeffects) to add Intel NPU support and lower CPU/battery usage.
+Everything runs locally, and the physical webcam only opens while an app is actively reading from the virtual camera.
 
 ## Requirements
 
@@ -63,4 +65,4 @@ Then select **vinoOpenEffects Virtual Camera** in your video app. See [docs/cli.
 
 ## Credits & License
 
-Forked from [funinkina/openeffects](https://github.com/funinkina/openeffects) by Aryan, licensed under GPL-3.0-or-later. See [NOTICE](NOTICE) and [LICENSE](LICENSE).
+vinoOpenEffects started as a fork of [openeffects](https://github.com/funinkina/openeffects) by Aryan Kushwaha and is now a separate project. Both are licensed under GPL-3.0-or-later. See [NOTICE](NOTICE) and [LICENSE](LICENSE).
