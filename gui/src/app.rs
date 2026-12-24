@@ -263,15 +263,26 @@ impl VinoOpenEffectsApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        let (open_prefs, close_win) = ctx.input(|i| {
+        let (target_page, close_win) = ctx.input(|i| {
             let ctrl = i.modifiers.command && !i.modifiers.shift && !i.modifiers.alt;
+            let page = if !ctrl {
+                None
+            } else if i.key_pressed(egui::Key::Num1) {
+                Some(Page::Effects)
+            } else if i.key_pressed(egui::Key::Num2) || i.key_pressed(egui::Key::Comma) {
+                Some(Page::Preferences)
+            } else if i.key_pressed(egui::Key::Num3) {
+                Some(Page::About)
+            } else {
+                None
+            };
             (
-                ctrl && i.key_pressed(egui::Key::Comma),
+                page,
                 ctrl && (i.key_pressed(egui::Key::W) || i.key_pressed(egui::Key::Q)),
             )
         });
-        if open_prefs {
-            self.page = Page::Preferences;
+        if let Some(page) = target_page {
+            self.page = page;
         }
         if close_win {
             ctx.send_viewport_cmd(ViewportCommand::Close);

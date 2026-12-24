@@ -237,9 +237,50 @@ fn show_inline_color_picker(ui: &mut Ui, state: &mut BackgroundState, cmd_tx: &C
     if (sv_resp.clicked() || sv_resp.dragged())
         && let Some(pos) = sv_resp.interact_pointer_pos()
     {
+        sv_resp.request_focus();
         state.custom_hsv[1] = ((pos.x - sv_rect.left()) / sv_rect.width()).clamp(0.0, 1.0);
         state.custom_hsv[2] = (1.0 - (pos.y - sv_rect.top()) / sv_rect.height()).clamp(0.0, 1.0);
         hsv_changed = true;
+    }
+    if sv_resp.has_focus() {
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                sv_resp.id,
+                egui::EventFilter {
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    ..Default::default()
+                },
+            );
+        });
+        let (dx, dy) = ui.input_mut(|i| {
+            let step = if i.modifiers.shift { 0.01 } else { 0.05 };
+            let mods = if i.modifiers.shift {
+                egui::Modifiers::SHIFT
+            } else {
+                egui::Modifiers::NONE
+            };
+            let mut dx = 0.0f32;
+            let mut dy = 0.0f32;
+            if i.consume_key(mods, egui::Key::ArrowLeft) {
+                dx -= step;
+            }
+            if i.consume_key(mods, egui::Key::ArrowRight) {
+                dx += step;
+            }
+            if i.consume_key(mods, egui::Key::ArrowUp) {
+                dy += step;
+            }
+            if i.consume_key(mods, egui::Key::ArrowDown) {
+                dy -= step;
+            }
+            (dx, dy)
+        });
+        if dx != 0.0 || dy != 0.0 {
+            state.custom_hsv[1] = (state.custom_hsv[1] + dx).clamp(0.0, 1.0);
+            state.custom_hsv[2] = (state.custom_hsv[2] + dy).clamp(0.0, 1.0);
+            hsv_changed = true;
+        }
     }
     if ui.is_rect_visible(sv_rect) {
         let painter = ui.painter();
@@ -271,6 +312,14 @@ fn show_inline_color_picker(ui: &mut Ui, state: &mut BackgroundState, cmd_tx: &C
             Stroke::new(1.0, p.edge),
             StrokeKind::Inside,
         );
+        if sv_resp.has_focus() {
+            painter.rect_stroke(
+                sv_rect.expand(2.0),
+                CornerRadius::same(6),
+                Stroke::new(2.0, p.focus),
+                StrokeKind::Outside,
+            );
+        }
         let marker = egui::pos2(
             sv_rect.left() + state.custom_hsv[1] * sv_rect.width(),
             sv_rect.top() + (1.0 - state.custom_hsv[2]) * sv_rect.height(),
@@ -294,8 +343,44 @@ fn show_inline_color_picker(ui: &mut Ui, state: &mut BackgroundState, cmd_tx: &C
     if (hue_resp.clicked() || hue_resp.dragged())
         && let Some(pos) = hue_resp.interact_pointer_pos()
     {
+        hue_resp.request_focus();
         state.custom_hsv[0] = ((pos.x - hue_rect.left()) / hue_rect.width()).clamp(0.0, 1.0);
         hsv_changed = true;
+    }
+    if hue_resp.has_focus() {
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                hue_resp.id,
+                egui::EventFilter {
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    ..Default::default()
+                },
+            );
+        });
+        let dh = ui.input_mut(|i| {
+            let step = if i.modifiers.shift { 0.01 } else { 0.05 };
+            let mods = if i.modifiers.shift {
+                egui::Modifiers::SHIFT
+            } else {
+                egui::Modifiers::NONE
+            };
+            let mut dh = 0.0f32;
+            if i.consume_key(mods, egui::Key::ArrowLeft)
+                || i.consume_key(mods, egui::Key::ArrowDown)
+            {
+                dh -= step;
+            }
+            if i.consume_key(mods, egui::Key::ArrowRight) || i.consume_key(mods, egui::Key::ArrowUp)
+            {
+                dh += step;
+            }
+            dh
+        });
+        if dh != 0.0 {
+            state.custom_hsv[0] = (state.custom_hsv[0] + dh).clamp(0.0, 1.0);
+            hsv_changed = true;
+        }
     }
     if ui.is_rect_visible(hue_rect) {
         let painter = ui.painter();
@@ -321,6 +406,14 @@ fn show_inline_color_picker(ui: &mut Ui, state: &mut BackgroundState, cmd_tx: &C
             Stroke::new(1.0, p.edge),
             StrokeKind::Inside,
         );
+        if hue_resp.has_focus() {
+            painter.rect_stroke(
+                hue_rect.expand(2.0),
+                CornerRadius::same(6),
+                Stroke::new(2.0, p.focus),
+                StrokeKind::Outside,
+            );
+        }
         let hx = hue_rect.left() + state.custom_hsv[0] * hue_rect.width();
         let handle = Rect::from_center_size(egui::pos2(hx, hue_rect.center().y), vec2(6.0, 16.0));
         painter.rect_filled(handle, CornerRadius::same(3), Color32::WHITE);

@@ -24,18 +24,21 @@ impl Bridge {
 
     /// Store the newest processed frame, dropping any previous one.
     pub fn store(&self, frame: Vec<u8>) {
-        *self.latest.lock().unwrap() = Some(frame);
-        *self.stored_at.lock().unwrap() = Some(Instant::now());
+        *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = Some(frame);
+        *self.stored_at.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
     }
 
     /// Time since the last [`Self::store`], or `None` if nothing was stored since the last clear.
     pub fn age(&self) -> Option<Duration> {
-        self.stored_at.lock().unwrap().map(|t| t.elapsed())
+        self.stored_at
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .map(|t| t.elapsed())
     }
 
     /// Copy the latest frame into `dst`; the bytes written, or `None` with no frame.
     pub fn copy_latest(&self, dst: &mut [u8]) -> Option<usize> {
-        let guard = self.latest.lock().unwrap();
+        let guard = self.latest.lock().unwrap_or_else(|e| e.into_inner());
         let frame = guard.as_ref()?;
         let n = frame.len().min(dst.len());
         dst[..n].copy_from_slice(&frame[..n]);
@@ -44,8 +47,8 @@ impl Bridge {
 
     /// Drop the held frame, so a reconnect never serves the last session's.
     pub fn clear(&self) {
-        *self.latest.lock().unwrap() = None;
-        *self.stored_at.lock().unwrap() = None;
+        *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.stored_at.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }
 
