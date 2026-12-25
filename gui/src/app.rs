@@ -404,7 +404,7 @@ impl VinoOpenEffectsApp {
 
     fn draw_effects_cards(&mut self, ui: &mut Ui) {
         let mut pick_image = false;
-        let has_npu = self.state.has_npu();
+        let auto_light_blocker = self.state.auto_light_blocker();
         ui.add_enabled_ui(!self.state.bypass, |ui| {
             center_stage::show(ui, &mut self.state.center_stage, &self.cmd_tx);
             ui.add_space(CARD_GAP);
@@ -416,7 +416,12 @@ impl VinoOpenEffectsApp {
                 &mut pick_image,
             );
             ui.add_space(CARD_GAP);
-            studio_light::show(ui, &mut self.state.studio_light, has_npu, &self.cmd_tx);
+            studio_light::show(
+                ui,
+                &mut self.state.studio_light,
+                auto_light_blocker,
+                &self.cmd_tx,
+            );
             ui.add_space(CARD_GAP);
             reactions::show(
                 ui,

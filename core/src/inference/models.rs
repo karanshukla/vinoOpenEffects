@@ -74,7 +74,7 @@ impl SelfieSeg {
 /// IAT (Illumination Adaptive Transformer, 91k params) low-light enhancer.
 /// Input `input` and output `output` are NCHW `[1,3,256,256]` RGB in `0..1`.
 ///
-/// NPU only: ~10 ms there, ~850 ms on CPU (2026-10-12). Only the enhanced
+/// NPU or GPU only: ~10 ms on the NPU, ~850 ms on CPU (2026-10-12). Only the enhanced
 /// image's luminance ratio to the input is kept, as a low-res gain map: the
 /// image itself over-brightens well-lit frames and shifts colour.
 pub struct AutoLight {

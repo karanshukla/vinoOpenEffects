@@ -1,4 +1,4 @@
-//! Auto light: an NPU-only low-light enhancer whose gain map brightens dark
+//! Auto light: an NPU/GPU-only low-light enhancer whose gain map brightens dark
 //! frames, gated off when the frame is already well lit.
 
 use super::denoise::FRAC_BITS;
@@ -26,7 +26,7 @@ impl AutoLightState {
     /// Refresh the enhancer's gain map on its cadence, then apply the
     /// smoothed map to the frame, scaled by `strength` and the darkness gate.
     /// `precise` is the denoised frame before rounding, when there is one.
-    /// Silently a no-op without an NPU or the model.
+    /// Silently a no-op without an NPU or GPU, or the model.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn apply(
         &mut self,

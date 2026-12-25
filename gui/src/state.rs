@@ -402,10 +402,10 @@ impl StudioLightState {
         }
     }
 
-    pub fn summary(&self) -> &'static str {
+    pub fn summary(&self, auto_light_runs: bool) -> &'static str {
         if !self.enabled {
             "Off"
-        } else if self.auto_light {
+        } else if self.auto_light && auto_light_runs {
             "On · Auto Light"
         } else {
             "On"
@@ -502,6 +502,10 @@ impl ModelsDiskInfo {
     }
 }
 
+pub const AUTO_LIGHT_NO_ACCEL: &str = "Requires an Intel NPU or GPU";
+pub const AUTO_LIGHT_ON_CPU: &str = "Doesn't run with the processor set to CPU";
+pub const AUTO_LIGHT_GPU_MISSING: &str = "The processor is set to GPU, which isn't available";
+
 #[derive(Debug, Clone)]
 pub struct AppState {
     pub bypass: bool,
@@ -565,8 +569,18 @@ impl AppState {
         }
     }
 
-    pub fn has_npu(&self) -> bool {
-        self.inference_available.iter().any(|s| s == "npu")
+    /// Why Auto light can't run with the current processor choice, if it can't:
+    /// it runs on an NPU or GPU, never the CPU.
+    pub fn auto_light_blocker(&self) -> Option<&'static str> {
+        let has = |device: &str| self.inference_available.iter().any(|s| s == device);
+        if !has("npu") && !has("gpu") {
+            return Some(AUTO_LIGHT_NO_ACCEL);
+        }
+        match self.inference_requested.as_str() {
+            "cpu" => Some(AUTO_LIGHT_ON_CPU),
+            "gpu" if !has("gpu") => Some(AUTO_LIGHT_GPU_MISSING),
+            _ => None,
+        }
     }
 
     pub fn inference_status_text(&self) -> String {
@@ -1050,5 +1064,38 @@ mod tests {
         state.inference_active = "gpu".into();
         state.inference_detail = "NPU unavailable".into();
         assert_eq!(state.inference_status_text(), "Using GPU: NPU unavailable");
+    }
+
+    #[test]
+    fn auto_light_needs_an_accelerator_the_processor_choice_can_reach() {
+        let blocker = |requested: &str, available: &[&str]| {
+            let mut state = AppState::new(GuiConfig::default(), Vec::new());
+            state.inference_requested = requested.into();
+            state.inference_available = available.iter().map(|s| s.to_string()).collect();
+            state.auto_light_blocker()
+        };
+        assert_eq!(blocker("auto", &["cpu"]), Some(AUTO_LIGHT_NO_ACCEL));
+        assert_eq!(blocker("auto", &["gpu", "cpu"]), None);
+        assert_eq!(blocker("auto", &["npu", "cpu"]), None);
+        assert_eq!(blocker("npu", &["gpu", "cpu"]), None);
+        assert_eq!(
+            blocker("gpu", &["npu", "cpu"]),
+            Some(AUTO_LIGHT_GPU_MISSING)
+        );
+        assert_eq!(
+            blocker("cpu", &["npu", "gpu", "cpu"]),
+            Some(AUTO_LIGHT_ON_CPU)
+        );
+    }
+
+    #[test]
+    fn studio_light_summary_names_auto_light_only_when_it_runs() {
+        let light = StudioLightState {
+            enabled: true,
+            auto_light: true,
+            ..StudioLightState::default()
+        };
+        assert_eq!(light.summary(true), "On · Auto Light");
+        assert_eq!(light.summary(false), "On");
     }
 }

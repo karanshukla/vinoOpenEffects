@@ -56,7 +56,12 @@ async fn run() -> anyhow::Result<()> {
     if daemon_state.inference_degraded() {
         warn!(
             detail = daemon_state.inference_detail.as_deref().unwrap_or(""),
-            "an NPU is present but models will run on CPU"
+            "an NPU is present but models will run on {}", daemon_state.inference_active
+        );
+    } else if oe_core::inference::fell_back(&warm_provider, &daemon_state.inference_active) {
+        warn!(
+            detail = daemon_state.inference_detail.as_deref().unwrap_or(""),
+            "{warm_provider} was picked but models will run on {}", daemon_state.inference_active
         );
     }
     let state = Arc::new(RwLock::new(daemon_state));
@@ -169,10 +174,14 @@ async fn announce_pipeline_events(
     emitter: SignalEmitter<'static>,
 ) {
     while let Some(event) = events.recv().await {
-        let (announcements, degraded) = {
+        let (announcements, degraded, requested) = {
             let mut state = state.write().await;
             let announcements = state.apply_pipeline_event(event);
-            (announcements, state.inference_degraded())
+            (
+                announcements,
+                state.inference_degraded(),
+                state.requested_inference_provider(),
+            )
         };
 
         if let Some(status) = announcements.status
@@ -187,6 +196,11 @@ async fn announce_pipeline_events(
                 warn!(
                     detail = detail_str,
                     "an NPU is present but models run on {active}"
+                );
+            } else if oe_core::inference::fell_back(&requested, &active) {
+                warn!(
+                    detail = detail_str,
+                    "{requested} was picked but models run on {active}"
                 );
             }
             if let Err(err) = Daemon1Iface::inference_changed(&emitter, &active, detail_str).await {
@@ -241,7 +255,9 @@ fn spawn_warm_up(
         let started = std::time::Instant::now();
         let (active, detail) = oe_core::inference::engine::warm(&provider, models);
         info!(%active, elapsed = ?started.elapsed(), ?models, "warmed models");
-        if oe_core::inference::degraded(&provider, active) {
+        if oe_core::inference::degraded(&provider, active)
+            || oe_core::inference::fell_back(&provider, active)
+        {
             let _ = events.blocking_send(PipelineEvent::InferenceChanged {
                 active: active.into(),
                 detail,

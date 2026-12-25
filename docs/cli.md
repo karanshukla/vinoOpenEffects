@@ -41,7 +41,7 @@ vinoopeneffects-ctl inference --retry  # clear recorded NPU failure and reload
 vinoopeneffects-ctl inference --json   # JSON output
 ```
 
-`active` shows `degraded` when an NPU is present but not running all models. A failed NPU compile is remembered so `auto` skips the NPU across restarts until `--retry` or a driver/runtime update.
+`npu` and `gpu` are preferences: if the picked device is missing or a model fails to load on it, the next one in NPU, GPU, CPU order runs and `detail` says why. `active` shows `degraded` when an NPU is present but not running all models. A failed NPU compile is remembered so `auto` skips the NPU across restarts until `--retry` or a driver/runtime update.
 
 Selections persist to `~/.config/vinoopeneffects/state.toml` under `[inference] provider`, and can be overridden with `VINOOPENEFFECTS_EP`.
 

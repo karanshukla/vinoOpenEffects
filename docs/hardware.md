@@ -7,12 +7,12 @@ Execution provider behavior, benchmarking commands, and webcam quirks.
 | Provider | Selection | Behavior |
 |---|---|---|
 | NPU (Intel, OpenVINO EP) | `auto` when `/dev/accel/accel*` (`intel_vpu`) and OpenVINO EP are available, or explicit `npu` | Runs all models, including Auto light |
-| GPU (Intel, OpenVINO EP) | `auto` when no NPU is usable and the GPU is, or explicit `gpu` | Runs all models |
-| CPU | `auto` when neither an NPU nor a GPU is usable, or explicit `cpu` | Runs all models except Auto light |
+| GPU (Intel, OpenVINO EP) | `auto` or `npu` when no NPU is usable and the GPU is, or explicit `gpu` | Runs all models |
+| CPU | when the accelerators tried aren't usable, or explicit `cpu` | Runs all models except Auto light |
 
 Change the provider with `vinoopeneffects-ctl inference auto|npu|gpu|cpu` (saved to `state.toml` and swappable while streaming) or `VINOOPENEFFECTS_EP` in the daemon environment. See [architecture.md](architecture.md#inference) for details.
 
-If OpenVINO EP is missing, the device cannot be opened, or a model fails to compile, `auto` moves on from the NPU to the GPU to the CPU, and an explicit `npu` or `gpu` falls back to CPU. A GPU failure is only remembered until the daemon restarts. When an NPU is present but unused, the state is reported as `degraded` with a reason and fix. Machines without an NPU run on the GPU or CPU normally.
+If OpenVINO EP is missing, the device cannot be opened, or a model fails to compile, the daemon moves on from the NPU to the GPU to the CPU. A picked device is tried first, then only the ones after it: `npu` falls back to the GPU and then the CPU, `gpu` to the CPU. `vinoopeneffects-ctl inference` shows the picked device, the one in use and why. A GPU failure is only remembered until the daemon restarts. When an NPU is present but unused, the state is reported as `degraded` with a reason and fix. Machines without an NPU run on the GPU or CPU normally.
 
 An NPU compile failure is cached under `$XDG_STATE_HOME/vinoopeneffects/` keyed by driver and runtime versions so `auto` skips the NPU until `vinoopeneffects-ctl inference --retry` or a driver/runtime update.
 

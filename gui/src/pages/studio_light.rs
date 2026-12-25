@@ -1,4 +1,4 @@
-//! Studio Light effect section: Subject sliders, NPU-gated Auto Light,
+//! Studio Light effect section: Subject sliders, NPU/GPU-gated Auto Light,
 //! and Background brightness slider.
 
 use std::time::Instant;
@@ -11,8 +11,6 @@ use crate::dbus_client::{CmdTx, GuiCommand};
 use crate::pages::{effect_section, sub_label};
 use crate::state::StudioLightState;
 
-pub const AUTO_LIGHT_NO_NPU: &str = "Requires an Intel NPU";
-
 fn set_accessible_name(response: Response, label: &str) -> Response {
     response.ctx.accesskit_node_builder(response.id, |node| {
         node.set_label(label);
@@ -20,8 +18,15 @@ fn set_accessible_name(response: Response, label: &str) -> Response {
     response
 }
 
-pub fn show(ui: &mut Ui, state: &mut StudioLightState, has_npu: bool, cmd_tx: &CmdTx) {
-    let summary = state.summary();
+/// `blocker` is why Auto light can't run, shown beside its disabled switch.
+pub fn show(
+    ui: &mut Ui,
+    state: &mut StudioLightState,
+    blocker: Option<&'static str>,
+    cmd_tx: &CmdTx,
+) {
+    let runs = blocker.is_none();
+    let summary = state.summary(runs);
     let mut on = state.enabled;
     let mut expanded = state.expanded;
     let now = Instant::now();
@@ -56,10 +61,9 @@ pub fn show(ui: &mut Ui, state: &mut StudioLightState, has_npu: bool, cmd_tx: &C
 
             sub_label(ui, "Auto Light");
 
-            ui.add_enabled_ui(state.enabled && has_npu, |ui| {
-                let help = if has_npu { "" } else { AUTO_LIGHT_NO_NPU };
+            ui.add_enabled_ui(state.enabled && runs, |ui| {
                 Row::new("Brighten dark frames")
-                    .help(help)
+                    .help(blocker.unwrap_or_default())
                     .show(ui, |ui, _| {
                         let mut auto = state.auto_light;
                         widgets::switch(ui, &mut auto, "Brighten dark frames");
@@ -74,7 +78,7 @@ pub fn show(ui: &mut Ui, state: &mut StudioLightState, has_npu: bool, cmd_tx: &C
                     });
             });
 
-            ui.add_enabled_ui(state.enabled && has_npu && state.auto_light, |ui| {
+            ui.add_enabled_ui(state.enabled && runs && state.auto_light, |ui| {
                 Row::new("Strength").show(ui, |ui, _| {
                     let mut val = state.auto_strength;
                     let resp = widgets::slider(

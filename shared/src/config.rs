@@ -140,7 +140,7 @@ pub struct StudioLightState {
     pub contrast: u8,
     /// -100..100, the background's brightness
     pub bg_brightness: i8,
-    /// NPU-only low-light model. Silently does nothing without an NPU.
+    /// NPU/GPU-only low-light model. Silently does nothing without either.
     #[serde(default)]
     pub auto_light: bool,
     /// 0–100, how much of the model's correction to apply.

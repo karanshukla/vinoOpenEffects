@@ -9,7 +9,7 @@
 #   --uninstall run the release's scripts/uninstall.sh instead, which removes
 #               the install, your models and the compile cache (add --purge
 #               for settings and backgrounds too)
-#   -h, --help  this text
+#   -h, --help  list the options
 #   anything else is passed to the release's scripts/install.sh (or uninstall.sh):
 #               --no-gui (daemon and CLI only; upgrades keep it that way),
 #               --gui (add the window back), --no-models, --prefix DIR (with sudo for /usr/local)
@@ -21,7 +21,7 @@
 # systemd files, onnxruntime through ovfetch (fetching ovfetch's release
 # binary, hash-pinned, if it isn't installed) and the models, then restarts
 # the daemon if it was running. Nothing is built. It also leaves this script
-# as vinoopeneffects-upgrade, which the GUI's Check for Updates runs, and
+# as vinoopeneffects-upgrade, which the GUI's Check for updates runs, and
 # `vinoopeneffects-upgrade --uninstall` removes it all again.
 #
 # From a checkout, scripts/install.sh builds from source instead.
@@ -33,6 +33,25 @@ set -euo pipefail
 REPO="karanshukla/vinoOpenEffects"
 ASSET="vinoopeneffects-x86_64-linux.tar.gz"
 
+# Printed from here, not read out of $0, which is the shell when piped.
+usage() {
+    cat <<'EOT'
+Usage: vinoopeneffects-upgrade [vN] [--gui | --no-gui] [--no-models] [--prefix DIR]
+       vinoopeneffects-upgrade --uninstall [--purge]
+
+The same options work on install.sh. Piped from curl, put them after `bash -s --`.
+
+  vN            that release instead of the newest
+  --no-gui      only the daemon and command: no window; upgrades keep it that way
+  --gui         add the window back
+  --no-models   don't download the models
+  --prefix DIR  install there instead of ~/.local (with sudo for /usr/local)
+  --uninstall   remove the install, the models and the compile cache
+  --purge       with --uninstall, remove settings and backgrounds too
+  -h, --help    show this and change nothing
+EOT
+}
+
 main() {
     local tag="${VINO_UPDATE_TAG:-}" script=install.sh arg
     local args=()
@@ -40,7 +59,7 @@ main() {
         case "$arg" in
             v[0-9]*) tag="$arg" ;;
             --uninstall) script=uninstall.sh ;;
-            -h | --help) sed -n '2,27p' "${BASH_SOURCE[0]:-$0}" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+            -h | --help) usage; exit 0 ;;
             *) args+=("$arg") ;;
         esac
     done

@@ -426,15 +426,16 @@ mod imp {
         }
 
         #[test]
-        fn npu_request_without_npu_reports_cpu_and_why() {
+        fn npu_request_without_npu_reports_the_fallback_and_why() {
             if oe_core::inference::probe_npu_cached().available {
                 eprintln!("skipping: an NPU is present");
                 return;
             }
             let element = OeEffects::default();
             let (active, detail) = element.swap_provider(" NPU ").expect("swap to npu");
-            assert_eq!(active, "cpu");
-            assert!(detail.is_some(), "the CPU fallback must say why");
+            assert!(matches!(active.as_str(), "gpu" | "cpu"), "{active}");
+            let detail = detail.expect("the fallback must say why");
+            assert!(detail.starts_with("NPU not used: "), "{detail}");
             assert_eq!(element.state.lock().unwrap().effects.engine.provider, "npu");
 
             let (active, detail) = element.swap_provider("cpu").expect("swap to cpu");

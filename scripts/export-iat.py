@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Export the IAT low-light enhancer to ONNX and install it as the
-`iat_lowlight` model (used by Studio Light's "Auto light", NPU only).
+`iat_lowlight` model (used by Studio Light's "Auto light", NPU or GPU only).
 
 IAT (Illumination Adaptive Transformer, BMVC 2022, Apache-2.0, 91k params):
 https://github.com/cuiziteng/Illumination-Adaptive-Transformer
