@@ -75,6 +75,10 @@ pub fn run_all(dbus_status: Result<&str, &str>) -> Vec<Check> {
     checks.push(pipeline::virtual_camera_verdict(vcam_present));
 
     let distro = gui::probe_distro();
+    checks.push(gui::v4l2_src_verdict(
+        gui::probe_v4l2_src(),
+        distro.as_ref(),
+    ));
     let sink_found = gui::probe_app_sink();
     checks.push(gui::app_sink_verdict(sink_found, distro.as_ref()));
     let pw_src_found = gui::probe_pipewire_src();
@@ -144,7 +148,7 @@ mod tests {
     #[test]
     fn run_all_produces_a_check_per_probe() {
         let checks = run_all(Err("daemon is not running"));
-        assert_eq!(checks.len(), 15 + models::KNOWN_MODELS.len());
+        assert_eq!(checks.len(), 16 + models::KNOWN_MODELS.len());
         for c in &checks {
             assert!(!c.group.is_empty() && !c.name.is_empty(), "{c:?}");
         }

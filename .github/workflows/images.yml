@@ -1,0 +1,88 @@
+name: Images
+
+# Installs a release built from this tree on image-based distros and streams
+# from the virtual camera (scripts/image-smoke.sh). Weekly because the images
+# change without us; on PRs only when they touch installing.
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/images.yml
+      - install.sh
+      - scripts/install.sh
+      - scripts/image-smoke.sh
+      - data/dbus-services/**
+      - data/systemd/**
+      - shared/src/doctor/**
+  schedule:
+    - cron: "17 5 * * 3"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/apt-deps
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo build --release --locked -p vinoopeneffects-daemon -p vinoopeneffects-ctl -p vinoopeneffects
+      - name: Package like release.yml
+        run: |
+          mkdir -p out dist
+          git archive --prefix=vinoopeneffects/ HEAD | tar -x -C out
+          install -D -m 0755 -t out/vinoopeneffects/bin target/release/vinoopeneffects{,-ctl,-daemon}
+          tar -czf dist/vinoopeneffects-x86_64-linux.tar.gz -C out vinoopeneffects
+          cp install.sh dist/
+          (cd dist && sha256sum -- *.tar.gz install.sh > SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: dist/*
+          if-no-files-found: error
+
+  smoke:
+    needs: release
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - quay.io/fedora-ostree-desktops/silverblue:45
+          - quay.io/fedora-ostree-desktops/kinoite:45
+          - ghcr.io/ublue-os/bazzite:stable
+          - aeon
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - name: Make room for the image
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache
+      # openSUSE publishes no Aeon container image, so install its pattern into one.
+      - name: Build the Aeon image
+        if: matrix.image == 'aeon'
+        run: |
+          docker run --rm --privileged -v "$RUNNER_TEMP/aeon:/aeon" \
+            registry.opensuse.org/opensuse/tumbleweed bash -euc '
+              mkdir -p /aeon/etc && cp -r /etc/zypp /aeon/etc/
+              zypper -q --installroot /aeon --gpg-auto-import-keys refresh
+              zypper -q -n --installroot /aeon install -l --no-recommends patterns-aeon-base'
+          sudo tar -C "$RUNNER_TEMP/aeon" --exclude=./proc --exclude=./sys --exclude=./dev -c . | docker import - aeon
+      - run: scripts/image-smoke.sh "$IMAGE"
+        env:
+          IMAGE: ${{ matrix.image }}
+          VINOOPENEFFECTS_RELEASE_DIR: dist

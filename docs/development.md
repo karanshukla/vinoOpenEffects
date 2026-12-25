@@ -92,6 +92,8 @@ Tests do not require a camera, NPU, display server, audio server, or running dae
 | `deny` | `cargo deny check` |
 | `fedora` | Non-blocking `cargo build` and `cargo test --locked` on `fedora:latest` |
 
+`images.yml` runs `scripts/image-smoke.sh` on Fedora Atomic, Bazzite and openSUSE Aeon images: weekly, and on PRs that touch installing or the doctor.
+
 `models.yml` runs model-backed tests with models and CPU ONNX Runtime installed and fails if any test skips.
 
 ## Releases

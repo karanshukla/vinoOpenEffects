@@ -91,6 +91,16 @@ pub const PIPEWIRE_SRC: GstPlugin = GstPlugin {
     suse: "gstreamer-plugin-pipewire",
 };
 
+/// The webcam source. The same package has `jpegdec`, for cameras that send MJPEG.
+pub const V4L2_SRC: GstPlugin = GstPlugin {
+    element: "v4l2src",
+    file: "libgstvideo4linux2.so",
+    fedora: "gstreamer1-plugins-good",
+    debian: "gstreamer1.0-plugins-good",
+    arch: "gst-plugins-good",
+    suse: "gstreamer-plugins-good",
+};
+
 /// The package that provides `plugin` on this distro, and the command that installs it.
 pub fn package_remedy(plugin: &GstPlugin, distro: Option<&DistroInfo>) -> (String, String) {
     let Some(d) = distro else {
@@ -193,6 +203,32 @@ pub fn pipewire_src_verdict(found: bool, distro: Option<&DistroInfo>) -> Check {
             Some(cmd),
         )
     }
+}
+
+/// The daemon opens the webcam with `v4l2src`; openSUSE Kalpa's image doesn't ship it.
+pub fn v4l2_src_verdict(found: bool, distro: Option<&DistroInfo>) -> Check {
+    if found {
+        Check::new(
+            "pipeline",
+            "capture",
+            Status::Ok,
+            "v4l2src element available to open the webcam",
+            None,
+        )
+    } else {
+        let (pkg, cmd) = package_remedy(&V4L2_SRC, distro);
+        Check::new(
+            "pipeline",
+            "capture",
+            Status::Fail,
+            format!("v4l2src element missing (needs {pkg}); the daemon cannot open a webcam"),
+            Some(cmd),
+        )
+    }
+}
+
+pub fn probe_v4l2_src() -> bool {
+    probe_gst_plugin(&V4L2_SRC)
 }
 
 pub fn probe_app_sink() -> bool {
@@ -364,6 +400,18 @@ mod tests {
         let bazzite = distro("ID=bazzite\nID_LIKE=\"fedora\"\n", true);
         let (_, cmd) = package_remedy(&PIPEWIRE_SRC, Some(&bazzite));
         assert_eq!(cmd, "rpm-ostree install pipewire-gstreamer, then reboot");
+    }
+
+    #[test]
+    fn a_missing_webcam_source_fails_and_names_plugins_good() {
+        assert_eq!(v4l2_src_verdict(true, None).status, Status::Ok);
+        let kalpa = distro("ID=\"opensuse-kalpa\"\nID_LIKE=\"suse opensuse\"\n", false);
+        let c = v4l2_src_verdict(false, Some(&kalpa));
+        assert_eq!(c.status, Status::Fail);
+        assert_eq!(
+            c.fix.as_deref(),
+            Some("sudo transactional-update pkg install gstreamer-plugins-good, then reboot")
+        );
     }
 
     #[test]

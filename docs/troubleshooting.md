@@ -38,6 +38,7 @@ RUST_LOG=debug vinoopeneffects-daemon --start
 | `camera: selected` | Selected camera missing or is an IR sensor | Run `vinoopeneffects-ctl camera list`, then `vinoopeneffects-ctl camera select /dev/videoN` |
 | `pipeline: pipewire` | PipeWire is not running | Run `systemctl --user start pipewire.service` |
 | `pipeline: virtual camera` | Virtual camera node is only active when armed | Run `vinoopeneffects-ctl start` |
+| `pipeline: capture` | GStreamer's webcam source (`v4l2src`) missing | Install the package suggested by `doctor` |
 | `gui: sink` | `appsink` missing | Install the package suggested by `doctor` |
 | `gui: pipewiresrc` | PipeWire GStreamer plugin missing | Install the package suggested by `doctor` |
 | `config: state.toml` | Syntax error or unknown keys (broken files move to `state.toml.bad-<time>`) | Fix or delete `state.toml` |
