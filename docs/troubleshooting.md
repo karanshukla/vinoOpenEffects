@@ -31,8 +31,8 @@ RUST_LOG=debug vinoopeneffects-daemon --start
 | `daemon: systemd` | User unit missing or failed | Check `journalctl --user -u vinoopeneffects-daemon -e` |
 | `inference: build` | Built with `--no-default-features` (CPU-only) | Rebuild with default features for NPU support |
 | `inference: onnxruntime` | `libonnxruntime.so` missing or lacks OpenVINO EP | Run `ovfetch install --prefix ~/.local/lib/vinoopeneffects/ort`, or set `ORT_DYLIB_PATH` |
-| `inference: npu` | No `/dev/accel/accel*` bound to `intel_vpu`, or user lacks permission | Normal without an Intel NPU (`auto` uses CPU). For permission warnings: `sudo usermod -aG render $USER` and log out/in |
-| `inference: npu-failure` | Model failed to compile on NPU; `auto` stays on CPU | Check `ovfetch detect`, then run `vinoopeneffects-ctl inference --retry` |
+| `inference: npu` | No `/dev/accel/accel*` bound to `intel_vpu`, or user lacks permission | Normal without an Intel NPU (`auto` uses the GPU or CPU). For permission warnings: `sudo usermod -aG render $USER` and log out/in |
+| `inference: npu-failure` | Model failed to compile on NPU; `auto` skips the NPU | Check `ovfetch detect`, then run `vinoopeneffects-ctl inference --retry` |
 | `models: <id>` | Model missing or failed SHA-256 check | Run `scripts/fetch-models.sh` |
 | `camera: devices` | No V4L2 or PipeWire camera found | Connect a webcam and check `ls /dev/video*` |
 | `camera: selected` | Selected camera missing or is an IR sensor | Run `vinoopeneffects-ctl camera list`, then `vinoopeneffects-ctl camera select /dev/videoN` |
@@ -74,7 +74,7 @@ Check `inference: onnxruntime` and `models:` in `doctor`. Missing models are log
 
 ### The NPU is not being used
 
-Run `vinoopeneffects-ctl inference` to see the requested/active providers and any fallback reason. After a failed NPU compile, `auto` stays on CPU until the driver or runtime changes. Inspect with `ovfetch detect`, then run `vinoopeneffects-ctl inference --retry` (or **Retry NPU** in the GUI).
+Run `vinoopeneffects-ctl inference` to see the requested/active providers and any fallback reason. After a failed NPU compile, `auto` uses the GPU or CPU until the driver or runtime changes. Inspect with `ovfetch detect`, then run `vinoopeneffects-ctl inference --retry` (or **Retry NPU** in the GUI).
 
 ### Clients cannot reach a freshly installed daemon
 

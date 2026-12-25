@@ -89,7 +89,7 @@ pub fn npu_hardware_verdict(nodes: crate::accel::Nodes) -> Check {
             "npu",
             Status::Warn,
             format!(
-                "{} Intel NPU device(s) in /dev/accel, but none can be opened by this user; models run on CPU",
+                "{} Intel NPU device(s) in /dev/accel, but none can be opened by this user; models run on the GPU or CPU",
                 nodes.total
             ),
             Some(crate::accel::PERMISSION_FIX.into()),
@@ -107,7 +107,7 @@ pub fn npu_hardware_verdict(nodes: crate::accel::Nodes) -> Check {
             "inference",
             "npu",
             Status::Info,
-            "no Intel NPU hardware detected (no intel_vpu node in /dev/accel; models run on CPU)",
+            "no Intel NPU hardware detected (no intel_vpu node in /dev/accel; models run on the GPU or CPU)",
             None,
         )
     }

@@ -63,12 +63,28 @@ pub(crate) async fn status(conn: &Connection, json: bool, short: bool) -> anyhow
         );
     } else {
         println!("{status} (inference: {inference}, models: {models}, sink: {sink})");
-        if degraded {
-            let why = simple_value(&caps, "inference_detail").unwrap_or_default();
-            println!("warning: an NPU is present but effects run on {inference}: {why}");
+        let requested = simple_value(&caps, "inference_requested").unwrap_or_default();
+        let why = simple_value(&caps, "inference_detail").unwrap_or_default();
+        if let Some(warning) = device_warning(degraded, &requested, &inference, &why) {
+            println!("{warning}");
         }
     }
     Ok(())
+}
+
+/// What `status` says when the models aren't where they should be.
+fn device_warning(degraded: bool, requested: &str, active: &str, why: &str) -> Option<String> {
+    let picked_one = matches!(requested, "npu" | "gpu");
+    let what = if picked_one && requested != active {
+        format!("{} was picked", requested.to_ascii_uppercase())
+    } else if degraded {
+        "an NPU is present".into()
+    } else {
+        return None;
+    };
+    Some(format!(
+        "warning: {what} but effects run on {active}: {why}"
+    ))
 }
 
 pub(crate) async fn inference(
@@ -265,4 +281,24 @@ pub(crate) fn autostart(command: &AutostartCommand) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_names_the_picked_device_the_one_in_use_and_why() {
+        assert_eq!(
+            device_warning(false, "gpu", "cpu", "no GPU").as_deref(),
+            Some("warning: GPU was picked but effects run on cpu: no GPU")
+        );
+        assert_eq!(
+            device_warning(true, "auto", "gpu", "no driver").as_deref(),
+            Some("warning: an NPU is present but effects run on gpu: no driver")
+        );
+        assert_eq!(device_warning(false, "npu", "npu", ""), None);
+        assert_eq!(device_warning(false, "auto", "cpu", ""), None);
+        assert_eq!(device_warning(false, "cpu", "cpu", ""), None);
+    }
 }

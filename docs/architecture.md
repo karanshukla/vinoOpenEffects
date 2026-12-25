@@ -153,6 +153,6 @@ With the default `npu` feature, `libonnxruntime.so` loads dynamically from `ORT_
 ### Execution provider selection and runtime swaps
 
 - `VINOOPENEFFECTS_EP` overrides `[inference] provider` in `state.toml`.
-- `auto` tries the NPU, the GPU, then the CPU; explicit `npu` and `gpu` fall back to CPU. The reason is in `inference_detail`, and `inference_degraded` is set when an NPU is present but unused.
+- `auto` and `npu` try the NPU, the GPU, then the CPU; `gpu` tries the GPU, then the CPU. The reason is in `inference_detail`, and `inference_degraded` is set when an NPU is present but unused.
 - NPU compile failures write `$XDG_STATE_HOME/vinoopeneffects/npu-failure.toml` keyed by driver and runtime versions so `auto` skips the NPU until `vinoopeneffects-ctl inference --retry` or an explicit `npu` request.
 - Changing providers builds a new engine off the frame path, reloads active models, and swaps atomically without interrupting video.
