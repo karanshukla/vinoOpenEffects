@@ -22,6 +22,7 @@ on_host() {
     fi
     # shellcheck disable=SC2064 # expand now: $box is local
     trap "docker rm -f '$box' >/dev/null" EXIT
+    docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image"
     docker run -d --name "$box" --privileged --cgroupns=private --tmpfs /run:exec --tmpfs /tmp:exec \
         -v "$(realpath "$0"):/image-smoke.sh:ro" "${mount[@]}" \
         --entrypoint /sbin/init "$image" systemd.unit=multi-user.target >/dev/null
@@ -30,7 +31,9 @@ on_host() {
         for _ in $(seq 60); do [ -S /run/dbus/system_bus_socket ] && break; sleep 1; done
         mkdir -p /var/home
         useradd -m -d /var/home/tester tester
-        mount --bind /usr /usr && mount -o remount,bind,ro /usr
+        mount --bind /usr /usr
+        # Busy while a boot-time service still writes there.
+        for _ in $(seq 60); do mount -o remount,bind,ro /usr && break; sleep 1; done
         loginctl enable-linger tester
         run=/run/user/$(id -u tester)
         for _ in $(seq 60); do [ -S "$run/bus" ] && exit 0; sleep 1; done
@@ -44,6 +47,11 @@ fail() {
     journalctl --user --no-pager -n 80 >&2 || true
     "$ctl" doctor >&2 || true
     exit 1
+}
+
+read_frames() {
+    timeout 60 gst-launch-1.0 -q pipewiresrc target-object=vinoopeneffects num-buffers="$frames" \
+        ! videoconvert ! video/x-raw,format=RGB ! filesink location="$HOME/frames.rgb"
 }
 
 in_image() {
@@ -61,8 +69,13 @@ in_image() {
     # The first call D-Bus-activates the daemon through its systemd unit.
     "$ctl" portrait-blur --on --strength 70 || fail "portrait-blur"
     "$ctl" start || fail "start"
-    timeout 90 gst-launch-1.0 -q pipewiresrc target-object=vinoopeneffects num-buffers="$frames" \
-        ! videoconvert ! video/x-raw,format=RGB ! filesink location="$HOME/frames.rgb" || fail "no frames from the virtual camera"
+    # A consumer that connects before WirePlumber has the node gets "target not found".
+    local try
+    for try in 1 2 3 4 5; do
+        read_frames && break
+        [ "$try" -lt 5 ] || fail "no frames from the virtual camera"
+        sleep 2
+    done
     [ "$(tr -d '\0' <"$HOME/frames.rgb" | head -c 1000000 | wc -c)" = 1000000 ] || fail "the frames are black"
     "$ctl" status
     # It exits 1 over the missing webcam.
