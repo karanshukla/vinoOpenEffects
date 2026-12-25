@@ -799,3 +799,53 @@ fn the_controls_column_keeps_options_beside_their_labels() {
         );
     }
 }
+
+#[test]
+fn inline_color_picker_supports_keyboard_adjustment_for_sv_and_hue() {
+    let (mut h, _cmd_rx, _update_tx) = make_harness(960.0, 1100.0, 1.0, |app| {
+        app.state.background.bg_enabled = true;
+        app.state.background.expanded = true;
+        app.state.background.custom_color_open = true;
+        app.state.background.custom_hsv = [0.5, 0.5, 0.5];
+    });
+
+    // Focus SV square by clicking its center, then adjust with arrow keys (+ Shift).
+    h.get_by_role_and_label(Role::Slider, "Color saturation and brightness")
+        .click();
+    h.run_steps(2);
+    let sv_after_click = h.state().app.state.background.custom_hsv;
+
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(2);
+    assert!(
+        h.state().app.state.background.custom_hsv[1] > sv_after_click[1] + 0.04,
+        "ArrowRight should increase saturation"
+    );
+
+    let s_before_shift = h.state().app.state.background.custom_hsv[1];
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowLeft);
+    h.run_steps(2);
+    assert!(
+        (h.state().app.state.background.custom_hsv[1] - (s_before_shift - 0.01)).abs() < 0.005,
+        "Shift+ArrowLeft should decrease saturation by fine step"
+    );
+
+    let v_before = h.state().app.state.background.custom_hsv[2];
+    h.key_press(egui::Key::ArrowUp);
+    h.run_steps(2);
+    assert!(
+        h.state().app.state.background.custom_hsv[2] > v_before + 0.04,
+        "ArrowUp should increase brightness"
+    );
+
+    // Focus Hue bar by clicking its center, then adjust with ArrowRight.
+    h.get_by_role_and_label(Role::Slider, "Hue").click();
+    h.run_steps(2);
+    let hue_after_click = h.state().app.state.background.custom_hsv[0];
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(2);
+    assert!(
+        h.state().app.state.background.custom_hsv[0] > hue_after_click + 0.04,
+        "ArrowRight should increase hue"
+    );
+}

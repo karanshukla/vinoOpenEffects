@@ -55,7 +55,7 @@ mod imp {
                     .imp()
                     .state
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|e| e.into_inner())
                     .effects
                     .engine
                     .unload_idle(MODEL_IDLE_UNLOAD);
@@ -72,7 +72,14 @@ mod imp {
         std::thread::spawn(move || {
             let loaded = request.run();
             let Some(obj) = weak.upgrade() else { return };
-            let adopted = obj.imp().state.lock().unwrap().effects.engine.adopt(loaded);
+            let adopted = obj
+                .imp()
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .effects
+                .engine
+                .adopt(loaded);
             if adopted {
                 obj.notify("inference-active");
             }
@@ -86,7 +93,12 @@ mod imp {
 
     impl OeEffects {
         pub fn generation(&self) -> u64 {
-            self.state.lock().unwrap().effects.engine.generation
+            self.state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .effects
+                .engine
+                .generation
         }
 
         /// Reload every model on `target_provider` off the state lock, then swap; see docs/architecture.md#inference.
@@ -95,9 +107,15 @@ mod imp {
             target_provider: &str,
         ) -> anyhow::Result<(String, Option<String>)> {
             let target = target_provider.trim().to_ascii_lowercase();
-            let wanted = self.state.lock().unwrap().effects.engine.loaded();
+            let wanted = self
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .effects
+                .engine
+                .loaded();
             let fresh = Engine::load(&target, wanted)?;
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let engine = &mut state.effects.engine;
             engine.replace(fresh);
             Ok((engine.active.to_string(), engine.detail.clone()))
@@ -176,7 +194,7 @@ mod imp {
         }
 
         fn set_property(&self, _id: usize, value: &glib::Value, pspec: &glib::ParamSpec) {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let fx = &mut state.effects;
             let s = &mut fx.settings;
             match pspec.name() {
@@ -221,7 +239,10 @@ mod imp {
                     }
                     return;
                 }
-                _ => unimplemented!(),
+                other => {
+                    tracing::warn!(property = other, "ignoring unknown property write");
+                    return;
+                }
             }
             let active = state.effects.settings.active();
             let triggered = pspec.name() == "trigger-reaction";
@@ -233,7 +254,7 @@ mod imp {
         }
 
         fn property(&self, _id: usize, pspec: &glib::ParamSpec) -> glib::Value {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let s = &state.effects.settings;
             let engine = &state.effects.engine;
             match pspec.name() {
@@ -256,13 +277,16 @@ mod imp {
                 "inference-generation" => engine.generation.to_value(),
                 "inference-active" => engine.active.to_value(),
                 "inference-detail" => engine.detail.to_value(),
-                _ => unimplemented!(),
+                other => {
+                    tracing::warn!(property = other, "unknown property read");
+                    "".to_value()
+                }
             }
         }
 
         fn constructed(&self) {
             self.parent_constructed();
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             state.effects.engine.background = true;
             let active = state.effects.settings.active();
             drop(state);
@@ -325,7 +349,11 @@ mod imp {
             outcaps: &gst::Caps,
             out_info: &gst_video::VideoInfo,
         ) -> Result<(), gst::LoggableError> {
-            self.state.lock().unwrap().effects.reset_for_new_size();
+            self.state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .effects
+                .reset_for_new_size();
             self.parent_set_info(incaps, in_info, outcaps, out_info)
         }
 
@@ -341,7 +369,7 @@ mod imp {
             let stride = frame.plane_stride()[0] as usize;
             let plane = frame.plane_data_mut(0).map_err(|_| gst::FlowError::Error)?;
 
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if !state.effects.busy() {
                 state.effects.pause();
                 drop(state);

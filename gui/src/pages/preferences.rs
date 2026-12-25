@@ -218,9 +218,9 @@ fn show_startup_group(ui: &mut Ui, state: &mut AppState) {
             Row::new("Run in background")
                 .help(keep_help)
                 .show(ui, |ui, _| {
-                    let mut keep = state.config.keep_running_in_background;
+                    let mut keep = state.start_at_login || state.config.keep_running_in_background;
                     widgets::switch(ui, &mut keep, "Run in background");
-                    if keep != state.config.keep_running_in_background {
+                    if !state.start_at_login && keep != state.config.keep_running_in_background {
                         state.config.keep_running_in_background = keep;
                         state.config.save();
                     }

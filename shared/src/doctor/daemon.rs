@@ -50,8 +50,11 @@ pub fn dbus_verdict(
                             ),
                         );
                     }
-                    Some(f) if !f.exec_exists && f.exec_path.is_some() => {
-                        let exec = f.exec_path.as_ref().unwrap().display();
+                    Some(f)
+                        if !f.exec_exists
+                            && let Some(exec_path) = f.exec_path.as_deref() =>
+                    {
+                        let exec = exec_path.display();
                         return Check::new(
                             "daemon",
                             "dbus",
@@ -96,8 +99,11 @@ pub fn dbus_verdict(
 pub fn activation_file_verdict(files: &[ActivationFileInfo]) -> Check {
     let existing = files.iter().find(|f| f.exists);
     match existing {
-        Some(f) if !f.exec_exists && f.exec_path.is_some() => {
-            let exec = f.exec_path.as_ref().unwrap().display();
+        Some(f)
+            if !f.exec_exists
+                && let Some(exec_path) = f.exec_path.as_deref() =>
+        {
+            let exec = exec_path.display();
             Check::new(
                 "daemon",
                 "activation",

@@ -555,7 +555,8 @@ impl PreviewPlayer {
                 ui.add_space(left_pad);
                 widgets::spinner(ui);
                 ui.add_space(6.0);
-                ui.label(RichText::new(text).size(13.5).color(PREVIEW_STATUS_TEXT));
+                let lbl = ui.label(RichText::new(text).size(13.5).color(PREVIEW_STATUS_TEXT));
+                a11y::live(&lbl);
             });
         }
 
@@ -659,6 +660,11 @@ fn camera_picker(ui: &mut Ui, state: &mut AppState, cmd_tx: &CmdTx, preview_widt
                     }
                 }
             });
+        resp.response
+            .ctx
+            .accesskit_node_builder(resp.response.id, |node| {
+                node.set_label("Camera");
+            });
         resp.response.on_hover_text("Camera");
     });
 }
@@ -718,6 +724,7 @@ fn node_pill(ui: &mut Ui, name: &str) {
             PILL_TEXT,
         );
     }
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, name));
     resp.on_hover_text("Select this camera in Zoom, OBS, or your browser");
 }
 
