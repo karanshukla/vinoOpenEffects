@@ -157,7 +157,7 @@ pub fn probe_gpu() -> NpuProbe {
     if !gpu_present() {
         return NpuProbe {
             available: false,
-            reason: Some("no GPU render node found in /dev/dri".into()),
+            reason: Some("no Intel GPU found in /dev/dri".into()),
         };
     }
     if let Err(e) = ensure_runtime() {
@@ -470,17 +470,23 @@ pub(crate) fn npu_present() -> bool {
 }
 
 #[cfg(feature = "npu")]
-/// Whether the kernel exposes a DRM render node (`/dev/dri/renderD*`).
+/// Whether there's an Intel GPU, the only kind OpenVINO drives.
 pub(crate) fn gpu_present() -> bool {
-    std::fs::read_dir("/dev/dri")
-        .ok()
+    intel_gpu_in(Path::new("/dev/dri"), Path::new("/sys/class/drm"))
+}
+
+/// A `renderD*` node in `dri` that sysfs doesn't give to another vendor.
+#[cfg(feature = "npu")]
+fn intel_gpu_in(dri: &Path, sysfs: &Path) -> bool {
+    const INTEL: &str = "0x8086";
+    std::fs::read_dir(dri)
         .into_iter()
         .flatten()
         .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("renderD"))
         .any(|e| {
-            e.file_name()
-                .to_str()
-                .is_some_and(|n| n.starts_with("renderD"))
+            std::fs::read_to_string(sysfs.join(e.file_name()).join("device/vendor"))
+                .map_or(true, |vendor| vendor.trim() == INTEL)
         })
 }
 
@@ -732,6 +738,26 @@ mod tests {
             "a picked GPU never goes up to the NPU"
         );
         assert_eq!(predicted_active_with("cpu", None, None), ("cpu", None));
+    }
+
+    #[cfg(feature = "npu")]
+    #[test]
+    fn only_an_intel_gpu_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let (dri, sys) = (dir.path().join("dri"), dir.path().join("sys"));
+        std::fs::create_dir(&dri).unwrap();
+        assert!(!intel_gpu_in(&dri, &sys));
+        let add = |node: &str, vendor: &str| {
+            std::fs::write(dri.join(node), b"").unwrap();
+            let device = sys.join(node).join("device");
+            std::fs::create_dir_all(&device).unwrap();
+            std::fs::write(device.join("vendor"), format!("{vendor}\n")).unwrap();
+        };
+        add("card0", "0x8086");
+        add("renderD128", "0x1002");
+        assert!(!intel_gpu_in(&dri, &sys));
+        add("renderD129", "0x8086");
+        assert!(intel_gpu_in(&dri, &sys));
     }
 
     #[test]
