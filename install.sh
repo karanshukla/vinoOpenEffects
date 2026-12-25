@@ -11,7 +11,8 @@
 #               for settings and backgrounds too)
 #   -h, --help  this text
 #   anything else is passed to the release's scripts/install.sh (or uninstall.sh):
-#               --no-gui, --no-models, --prefix DIR (with sudo for /usr/local)
+#               --no-gui (daemon and CLI only; upgrades keep it that way),
+#               --gui (add the window back), --no-models, --prefix DIR (with sudo for /usr/local)
 #
 # It downloads the release's SHA256SUMS and binaries tarball, refuses the
 # tarball unless it's listed there and matches, unpacks it into a private
@@ -39,7 +40,7 @@ main() {
         case "$arg" in
             v[0-9]*) tag="$arg" ;;
             --uninstall) script=uninstall.sh ;;
-            -h | --help) sed -n '2,26p' "${BASH_SOURCE[0]:-$0}" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+            -h | --help) sed -n '2,27p' "${BASH_SOURCE[0]:-$0}" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
             *) args+=("$arg") ;;
         esac
     done

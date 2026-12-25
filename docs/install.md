@@ -63,7 +63,7 @@ curl -fsSL https://github.com/karanshukla/vinoOpenEffects/releases/latest/downlo
 
 The installer verifies `vinoopeneffects-x86_64-linux.tar.gz` against `SHA256SUMS`, installs prebuilt binaries into `~/.local/bin` (and saves itself as `vinoopeneffects-upgrade`), downloads a pinned `ovfetch` binary if needed to install ONNX Runtime, and downloads the models.
 
-Pass options after `bash -s --`, such as `--no-gui`, `--no-models`, a tag like `v5`, or `--prefix /usr/local` (with `sudo`).
+Pass `--no-gui` after `bash -s --` to install only the daemon and `vinoopeneffects-ctl`. Upgrades keep it that way, and `vinoopeneffects-upgrade --gui` adds the window. Other options are `--no-models`, a tag like `v5`, or `--prefix /usr/local` (with `sudo`).
 
 Prebuilt binaries are compiled on Ubuntu 26.04 and require glibc, GStreamer, and PipeWire at least that new. On older distros, build from source or inside a toolbox. On NixOS, enable `programs.nix-ld`.
 

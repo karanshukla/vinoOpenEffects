@@ -204,6 +204,16 @@ jobs:
           # An upgrade over the same prefix keeps or reinstalls onnxruntime and must succeed.
           scripts/install.sh --prefix "$prefix" --no-models
           test -x "$prefix/bin/vinoopeneffects-daemon"
+          # --no-gui takes the window away, an upgrade keeps it that way, and --gui adds it.
+          window="bin/vinoopeneffects share/applications/$id.desktop share/icons/hicolor/scalable/apps/$id.svg"
+          for args in --no-gui ""; do
+            # shellcheck disable=SC2086 # empty means no argument
+            scripts/install.sh --prefix "$prefix" --no-models $args
+            test -x "$prefix/bin/vinoopeneffects-ctl"
+            for f in $window; do test ! -e "$prefix/$f" || { echo "'$args' left $f"; exit 1; }; done
+          done
+          scripts/install.sh --prefix "$prefix" --no-models --gui
+          for f in $window; do test -e "$prefix/$f" || { echo "--gui: missing $f"; exit 1; }; done
           # Remove it the way a release install does, with `vinoopeneffects-upgrade --uninstall`
           # fetching the release's uninstall.sh (here from a file:// fake release), with a
           # scratch HOME holding models, a compile cache, a background and settings.

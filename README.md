@@ -23,12 +23,13 @@ Based on [openeffects](https://github.com/funinkina/openeffects) by Aryan Kushwa
 curl -fsSL https://github.com/karanshukla/vinoOpenEffects/releases/latest/download/install.sh | bash
 ```
 
-No root needed. The installer checks every model it downloads, and uses [ovfetch](https://github.com/karanshukla/ovfetch) to get the right runtime for your NPU or CPU. Add `-s -- --no-gui` after `bash` to skip the window.
+No root needed. The installer checks every model it downloads, and uses [ovfetch](https://github.com/karanshukla/ovfetch) to get the right runtime for your NPU or CPU. For the terminal command without the window, add `-s -- --no-gui` after `bash`.
 
 | To | Run |
 |---|---|
 | Check the install | `vinoopeneffects-ctl doctor` |
 | Upgrade | `vinoopeneffects-upgrade`, or **Check for Updates** in the window |
+| Add or drop the window later | `vinoopeneffects-upgrade --gui` or `vinoopeneffects-upgrade --no-gui` |
 | Build from source | `scripts/install.sh` in a clone |
 
 ## Requirements

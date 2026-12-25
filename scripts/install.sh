@@ -5,8 +5,11 @@
 #
 #   scripts/install.sh                    # to ~/.local, no root needed
 #   sudo scripts/install.sh --prefix /usr/local   # after building as yourself, see below
-#   scripts/install.sh --no-gui           # daemon and CLI only
+#   scripts/install.sh --no-gui           # daemon and CLI only (--gui adds the window back)
 #   scripts/install.sh --build-runtime    # let ovfetch compile a newer OpenVINO build
+#
+# With neither --gui nor --no-gui, a re-run keeps what is installed, and a new
+# install gets the window.
 #
 # Installs binaries, D-Bus interfaces and activation file, the systemd user
 # unit, desktop entry and icons, fetches the sha256-verified ONNX models, and
@@ -23,17 +26,18 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
 prefix="$HOME/.local"
-gui=1
+gui=""
 models=1
 ovfetch_args=()
 ovfetch_min=0.5.0
 while [ $# -gt 0 ]; do
     case "$1" in
         --prefix) prefix="${2:?--prefix needs a directory}"; shift 2 ;;
+        --gui) gui=1; shift ;;
         --no-gui) gui=0; shift ;;
         --no-models) models=0; shift ;;
         --build-runtime) ovfetch_args+=(--build); shift ;;
-        -h | --help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h | --help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $1 (try --help)" >&2; exit 2 ;;
     esac
 done
@@ -120,6 +124,11 @@ target="${CARGO_TARGET_DIR:-$repo_root/target}/release"
 [ "$prebuilt" = 1 ] && target="$repo_root/bin"
 app_id=io.github.karanshukla.vinoopeneffects
 
+if [ -z "$gui" ]; then
+    gui=1
+    if [ -e "$bindir/vinoopeneffects-ctl" ] && [ ! -e "$bindir/vinoopeneffects" ]; then gui=0; fi
+fi
+
 bins=(vinoopeneffects-daemon vinoopeneffects-ctl)
 build=(-p vinoopeneffects-daemon -p vinoopeneffects-ctl)
 if [ "$gui" = 1 ]; then
@@ -187,6 +196,10 @@ if [ "$gui" = 1 ]; then
     install -m 0644 "data/applications/$app_id.desktop" "$datadir/applications/"
     install -m 0644 "data/icons/$app_id.svg" "$datadir/icons/hicolor/scalable/apps/"
     install -m 0644 "data/icons/$app_id-symbolic.svg" "$datadir/icons/hicolor/symbolic/apps/"
+else
+    rm -f "$bindir/vinoopeneffects" "$datadir/applications/$app_id.desktop" \
+        "$datadir/icons/hicolor/scalable/apps/$app_id.svg" \
+        "$datadir/icons/hicolor/symbolic/apps/$app_id-symbolic.svg"
 fi
 
 if [ "$models" = 1 ]; then
