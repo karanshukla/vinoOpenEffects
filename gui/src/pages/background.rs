@@ -316,7 +316,7 @@ fn show_inline_color_picker(ui: &mut Ui, state: &mut BackgroundState, cmd_tx: &C
             painter.rect_stroke(
                 sv_rect.expand(2.0),
                 CornerRadius::same(6),
-                Stroke::new(2.0, p.focus),
+                Stroke::new(2.0, p.accent),
                 StrokeKind::Outside,
             );
         }
@@ -410,7 +410,7 @@ fn show_inline_color_picker(ui: &mut Ui, state: &mut BackgroundState, cmd_tx: &C
             painter.rect_stroke(
                 hue_rect.expand(2.0),
                 CornerRadius::same(6),
-                Stroke::new(2.0, p.focus),
+                Stroke::new(2.0, p.accent),
                 StrokeKind::Outside,
             );
         }
