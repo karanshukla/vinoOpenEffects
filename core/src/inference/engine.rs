@@ -546,7 +546,7 @@ impl Engine {
             self.background,
             &self.provider,
             AutoLight::load_with_provider,
-            "auto light unavailable (needs an NPU and the iat_lowlight model)",
+            "auto light unavailable (needs an NPU or GPU and the iat_lowlight model)",
             &mut fb,
         ) {
             Touch::Nothing => {}

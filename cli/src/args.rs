@@ -35,9 +35,9 @@ pub(crate) enum Command {
     Start,
     /// Stop the pipeline and release the camera.
     Stop,
-    /// View or switch inference provider (auto, cpu, npu).
+    /// View or switch inference provider (auto, npu, gpu, cpu).
     Inference {
-        /// Provider (auto, cpu, npu); omit to show current status.
+        /// Provider (auto, npu, gpu, cpu); omit to show current status.
         provider: Option<String>,
         /// Clear recorded NPU failures and reload models.
         #[arg(long, conflicts_with = "provider")]

@@ -548,10 +548,24 @@ fn preferences_processor_and_inline_delete_confirmation() {
     h.run_steps(2);
     h.get_by_role_and_label(Role::Button, "Dismiss").click();
     h.run_steps(2);
+    for label in ["Auto", "NPU", "GPU", "CPU"] {
+        assert!(
+            h.query_by_role_and_label(Role::RadioButton, label)
+                .is_some(),
+            "missing processor option {label}"
+        );
+    }
+    h.get_by_role_and_label(Role::RadioButton, "GPU").click();
+    h.run_steps(2);
     h.get_by_role_and_label(Role::RadioButton, "CPU").click();
     h.run_steps(2);
 
     let cmds = drain_cmds(&mut cmd_rx);
+    assert!(
+        cmds.iter()
+            .any(|c| matches!(c, GuiCommand::SetInferenceProvider(p) if p == "gpu")),
+        "{cmds:?}"
+    );
     assert!(
         cmds.iter()
             .any(|c| matches!(c, GuiCommand::SetInferenceProvider(p) if p == "cpu")),

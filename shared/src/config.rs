@@ -21,16 +21,18 @@ pub struct AppState {
 pub enum InferenceProvider {
     #[default]
     Auto,
-    Cpu,
     Npu,
+    Gpu,
+    Cpu,
 }
 
 impl InferenceProvider {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Auto => "auto",
-            Self::Cpu => "cpu",
             Self::Npu => "npu",
+            Self::Gpu => "gpu",
+            Self::Cpu => "cpu",
         }
     }
 }
@@ -47,10 +49,13 @@ impl std::str::FromStr for InferenceProvider {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.trim().to_ascii_lowercase().as_str() {
             "auto" => Ok(Self::Auto),
-            "cpu" => Ok(Self::Cpu),
             "npu" => Ok(Self::Npu),
+            "gpu" => Ok(Self::Gpu),
+            "cpu" => Ok(Self::Cpu),
             other => {
-                anyhow::bail!("unknown inference provider '{other}': expected auto, cpu, or npu")
+                anyhow::bail!(
+                    "unknown inference provider '{other}': expected auto, npu, gpu, or cpu"
+                )
             }
         }
     }
@@ -567,6 +572,15 @@ provider = "npu"
         let text = toml::to_string_pretty(&loaded_npu).expect("serialize");
         let reparsed: AppState = toml::from_str(&text).expect("reparse");
         assert_eq!(reparsed.inference.provider, InferenceProvider::Npu);
+        let with_gpu = r#"
+[inference]
+provider = "gpu"
+"#;
+        let loaded_gpu: AppState = toml::from_str(with_gpu).expect("parse gpu inference table");
+        assert_eq!(loaded_gpu.inference.provider, InferenceProvider::Gpu);
+        let text = toml::to_string_pretty(&loaded_gpu).expect("serialize gpu");
+        let reparsed: AppState = toml::from_str(&text).expect("reparse gpu");
+        assert_eq!(reparsed.inference.provider, InferenceProvider::Gpu);
     }
 
     #[test]
@@ -577,10 +591,6 @@ provider = "npu"
             InferenceProvider::Auto
         );
         assert_eq!(
-            InferenceProvider::from_str("cpu").unwrap(),
-            InferenceProvider::Cpu
-        );
-        assert_eq!(
             InferenceProvider::from_str("npu").unwrap(),
             InferenceProvider::Npu
         );
@@ -588,7 +598,19 @@ provider = "npu"
             InferenceProvider::from_str("  NPU  ").unwrap(),
             InferenceProvider::Npu
         );
+        assert_eq!(
+            InferenceProvider::from_str("gpu").unwrap(),
+            InferenceProvider::Gpu
+        );
+        assert_eq!(
+            InferenceProvider::from_str("  GPU  ").unwrap(),
+            InferenceProvider::Gpu
+        );
+        assert_eq!(
+            InferenceProvider::from_str("cpu").unwrap(),
+            InferenceProvider::Cpu
+        );
         assert!(InferenceProvider::from_str("unknown").is_err());
-        assert!(InferenceProvider::from_str("gpu").is_err());
+        assert!(InferenceProvider::from_str("tpu").is_err());
     }
 }

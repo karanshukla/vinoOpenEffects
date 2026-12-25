@@ -570,15 +570,16 @@ impl AppState {
     }
 
     pub fn inference_status_text(&self) -> String {
+        let active = match self.inference_active.as_str() {
+            "npu" => "Using NPU",
+            "gpu" => "Using GPU",
+            "mixed" => "Using more than one processor",
+            _ => "Using CPU",
+        };
         if !self.inference_detail.is_empty() {
-            format!("Using CPU: {}", self.inference_detail)
+            format!("{active}: {}", self.inference_detail)
         } else {
-            match self.inference_active.as_str() {
-                "npu" => "Using NPU",
-                "mixed" => "Using NPU and CPU",
-                _ => "Using CPU",
-            }
-            .into()
+            active.into()
         }
     }
 
@@ -591,7 +592,11 @@ impl AppState {
         } else {
             self.inference_detail.as_str()
         };
-        Some(format!("Running effects on CPU: {reason}"))
+        let target = match self.inference_active.as_str() {
+            "gpu" => "GPU",
+            _ => "CPU",
+        };
+        Some(format!("Running effects on {target}: {reason}"))
     }
 
     pub fn show_toast(&mut self, tone: Tone, msg: impl Into<String>) {
@@ -1031,5 +1036,19 @@ mod tests {
                 assert!(rgb[i].abs_diff(back[i]) <= 1, "rgb {rgb:?} -> {back:?}");
             }
         }
+    }
+
+    #[test]
+    fn inference_status_text_covers_npu_gpu_and_cpu() {
+        let mut state = AppState::new(GuiConfig::default(), Vec::new());
+        state.inference_active = "npu".into();
+        assert_eq!(state.inference_status_text(), "Using NPU");
+        state.inference_active = "gpu".into();
+        assert_eq!(state.inference_status_text(), "Using GPU");
+        state.inference_active = "cpu".into();
+        assert_eq!(state.inference_status_text(), "Using CPU");
+        state.inference_active = "gpu".into();
+        state.inference_detail = "NPU unavailable".into();
+        assert_eq!(state.inference_status_text(), "Using GPU: NPU unavailable");
     }
 }

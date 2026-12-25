@@ -36,7 +36,7 @@ No root needed. The installer checks every model it downloads, and uses [ovfetch
 
 - Wayland, PipeWire and WirePlumber on `x86_64`.
 - Python 3.11 or newer and `curl`, to download the models.
-- An Intel NPU is best. It runs on the CPU without one ([details](docs/hardware.md)).
+- An Intel NPU is best. It runs on the GPU or CPU without one ([details](docs/hardware.md)).
 
 [Installing](docs/install.md) has the packages for your distro.
 
