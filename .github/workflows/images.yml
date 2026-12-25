@@ -73,6 +73,7 @@ jobs:
       - name: Make room for the image
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache
       # openSUSE publishes no Aeon container image, so install its pattern into one.
+      # gstreamer-utils is for the test's gst-launch-1.0; it has no plugins.
       - name: Build the Aeon image
         if: matrix.image == 'aeon'
         run: |
@@ -80,7 +81,7 @@ jobs:
             registry.opensuse.org/opensuse/tumbleweed bash -euc '
               mkdir -p /aeon/etc && cp -r /etc/zypp /aeon/etc/
               zypper -q --installroot /aeon --gpg-auto-import-keys refresh
-              zypper -q -n --installroot /aeon install -l --no-recommends patterns-aeon-base'
+              zypper -q -n --installroot /aeon install -l --no-recommends patterns-aeon-base gstreamer-utils'
           sudo tar -C "$RUNNER_TEMP/aeon" --exclude=./proc --exclude=./sys --exclude=./dev -c . | docker import - aeon
       - run: scripts/image-smoke.sh "$IMAGE"
         env:
