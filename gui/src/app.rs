@@ -637,7 +637,12 @@ impl VinoOpenEffectsApp {
                     Page::Preferences => {
                         let actions =
                             widgets::page_scroll(ui, "Preferences", widgets::WIDE_MAX, |ui| {
-                                preferences::show(ui, &mut self.state, &self.cmd_tx)
+                                preferences::show(
+                                    ui,
+                                    &mut self.state,
+                                    &self.cmd_tx,
+                                    &mut self.app_title_bar,
+                                )
                             });
                         if actions.start_delete_models
                             && self.delete_rx.is_none()

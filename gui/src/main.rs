@@ -41,7 +41,7 @@ fn main() -> eframe::Result {
 
     let config = config::GuiConfig::load_or_default();
     let initial_size = config.initial_size();
-    let app_title_bar = window::app_title_bar();
+    let app_title_bar = window::app_title_bar_unless(config.system_title_bar);
 
     let viewport = window::viewport(
         egui::ViewportBuilder::default()
@@ -65,6 +65,7 @@ fn main() -> eframe::Result {
         },
         Box::new(move |cc| {
             theme::install(&cc.egui_ctx);
+            theme::use_system_colours(&cc.egui_ctx, config.system_colors);
 
             let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<GuiCommand>();
             let (update_tx, update_rx) = std_mpsc::channel::<UiUpdate>();

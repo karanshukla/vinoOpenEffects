@@ -849,3 +849,14 @@ fn inline_color_picker_supports_keyboard_adjustment_for_sv_and_hue() {
         "ArrowRight should increase hue"
     );
 }
+
+/// Not clicked: the page saves to the user's own gui.toml.
+#[test]
+fn preferences_offers_the_system_title_bar_off() {
+    let (h, _rx, _tx) = make_harness(960.0, 680.0, 1.0, |app| app.page = Page::Preferences);
+    let switch = h.get_by_role_and_label(Role::Switch, "System title bar");
+    assert_eq!(
+        switch.accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::False)
+    );
+}
