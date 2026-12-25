@@ -19,6 +19,10 @@ pub struct GuiConfig {
     pub window_width: Option<f32>,
     /// Last window height in logical points, persisted across launches.
     pub window_height: Option<f32>,
+    /// The desktop's title bar on the window instead of its own.
+    pub system_title_bar: bool,
+    /// The desktop's colours in the window instead of vinoOpenEffects's.
+    pub system_colors: bool,
 }
 
 impl GuiConfig {
@@ -93,6 +97,8 @@ mod tests {
             keep_running_in_background: true,
             window_width: Some(100.0),
             window_height: Some(9000.0),
+            system_title_bar: true,
+            system_colors: true,
         };
         assert_eq!(cfg.initial_size(), [340.0, 2160.0]);
         let text = toml::to_string_pretty(&cfg).unwrap();
