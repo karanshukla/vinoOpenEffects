@@ -435,68 +435,41 @@ pub fn load_session_npu(model: &Path, provider: &str) -> anyhow::Result<LoadedSe
     use anyhow::Context;
 
     let target = provider.trim().to_ascii_lowercase();
-    match target.as_str() {
-        "npu" => {
-            if let Some(reason) = npu_blocker("npu") {
-                anyhow::bail!(
-                    "NPU unavailable: {}",
-                    reason.as_deref().unwrap_or("unknown reason")
-                );
-            }
-            let session = build_session("npu")?
-                .commit_from_file(model)
-                .with_context(|| format!("load {} on the NPU", model.display()))?;
-            Ok(LoadedSession {
-                session,
-                active_ep: "npu",
-                fallback: None,
-            })
+    let order: &[&'static str] = match target.as_str() {
+        "npu" => &["npu"],
+        "gpu" => &["gpu"],
+        "auto" => &["npu", "gpu"],
+        other => anyhow::bail!("needs the NPU or GPU, but provider is {other}"),
+    };
+    let mut reasons = Vec::new();
+    for &ep in order {
+        let blocked = if ep == "npu" {
+            npu_blocker(&target)
+        } else {
+            gpu_blocker(&target)
+        };
+        let device = ep.to_ascii_uppercase();
+        if let Some(reason) = blocked {
+            reasons.push(reason.unwrap_or_else(|| format!("no usable {device}")));
+            continue;
         }
-        "gpu" => {
-            if let Some(reason) = gpu_blocker("gpu") {
-                anyhow::bail!(
-                    "GPU unavailable: {}",
-                    reason.as_deref().unwrap_or("unknown reason")
-                );
-            }
-            let session = build_session("gpu")?
+        let loaded = build_session(ep).and_then(|mut builder| {
+            builder
                 .commit_from_file(model)
-                .with_context(|| format!("load {} on the GPU", model.display()))?;
-            Ok(LoadedSession {
-                session,
-                active_ep: "gpu",
-                fallback: None,
-            })
-        }
-        "auto" => {
-            if npu_blocker("auto").is_none()
-                && let Ok(session) = build_session("npu").and_then(|mut b| {
-                    b.commit_from_file(model)
-                        .with_context(|| format!("load {} on the NPU", model.display()))
-                })
-            {
+                .with_context(|| format!("load {} on the {device}", model.display()))
+        });
+        match loaded {
+            Ok(session) => {
                 return Ok(LoadedSession {
                     session,
-                    active_ep: "npu",
+                    active_ep: ep,
                     fallback: None,
                 });
             }
-            if gpu_blocker("auto").is_none()
-                && let Ok(session) = build_session("gpu").and_then(|mut b| {
-                    b.commit_from_file(model)
-                        .with_context(|| format!("load {} on the GPU", model.display()))
-                })
-            {
-                return Ok(LoadedSession {
-                    session,
-                    active_ep: "gpu",
-                    fallback: None,
-                });
-            }
-            anyhow::bail!("neither NPU nor GPU is available for {}", model.display())
+            Err(err) => reasons.push(format!("{err:#}")),
         }
-        other => anyhow::bail!("needs NPU or GPU, but provider is {other}"),
     }
+    anyhow::bail!("{}", reasons.join("; "))
 }
 
 #[cfg(not(feature = "npu"))]

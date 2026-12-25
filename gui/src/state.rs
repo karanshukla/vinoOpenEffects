@@ -573,7 +573,7 @@ impl AppState {
         let active = match self.inference_active.as_str() {
             "npu" => "Using NPU",
             "gpu" => "Using GPU",
-            "mixed" => "Using NPU and CPU",
+            "mixed" => "Using more than one processor",
             _ => "Using CPU",
         };
         if !self.inference_detail.is_empty() {

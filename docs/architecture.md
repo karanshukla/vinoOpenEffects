@@ -96,7 +96,7 @@ Effects run per frame in fixed order:
 
 1. **Gestures** on the raw frame before lighting or crop changes; confirmed gestures queue a reaction.
 2. **Denoise** whenever Auto light, Studio Light, or Center Stage is enabled.
-3. **Auto light** (opt-in, NPU only).
+3. **Auto light** (opt-in, NPU or GPU only).
 4. **Center Stage** computes framing on the full frame; masked effects run only on the cropped ROI before a single upscale to output size.
 5. **Reactions** last, so emoji overlays are never cropped or blurred.
 
@@ -119,7 +119,7 @@ Both composite `out = fg·mask + bg·(1-mask)`. Background replace uses the chos
 
 Applies masked brightness and contrast to the foreground (pivoting contrast around the subject's mean luma, holding the previous pivot when mask coverage is tiny) plus independent background brightness.
 
-**Auto light** runs an IAT low-light model on the NPU only (too slow on CPU). It extracts a smoothed low-resolution luminance gain map relative to the input, applies it at full resolution, and fades it out in well-lit scenes via a mean-luma gate.
+**Auto light** runs an IAT low-light model on the NPU or GPU only (too slow on CPU). It extracts a smoothed low-resolution luminance gain map relative to the input, applies it at full resolution, and fades it out in well-lit scenes via a mean-luma gate.
 
 ### Center Stage
 
@@ -153,6 +153,6 @@ With the default `npu` feature, `libonnxruntime.so` loads dynamically from `ORT_
 ### Execution provider selection and runtime swaps
 
 - `VINOOPENEFFECTS_EP` overrides `[inference] provider` in `state.toml`.
-- `auto` and `npu` fall back to CPU if no NPU is usable or compilation fails (surfacing `inference_degraded` and `inference_detail`); only `gpu` is strict.
+- `auto` tries the NPU, the GPU, then the CPU; explicit `npu` and `gpu` fall back to CPU. The reason is in `inference_detail`, and `inference_degraded` is set when an NPU is present but unused.
 - NPU compile failures write `$XDG_STATE_HOME/vinoopeneffects/npu-failure.toml` keyed by driver and runtime versions so `auto` skips the NPU until `vinoopeneffects-ctl inference --retry` or an explicit `npu` request.
 - Changing providers builds a new engine off the frame path, reloads active models, and swaps atomically without interrupting video.

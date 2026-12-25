@@ -23,24 +23,25 @@ vinoopeneffects-ctl status
 | `vinoopeneffects-ctl status` | Print status, inference provider, model readiness, and output sink |
 | `vinoopeneffects-ctl status --short` | One-word status (for Waybar) |
 | `vinoopeneffects-ctl status --json` | JSON status |
-| `vinoopeneffects-ctl inference [ep]` | View or switch inference provider (`auto`, `cpu`, `npu`); `--retry` retries a failed NPU |
+| `vinoopeneffects-ctl inference [ep]` | View or switch inference provider (`auto`, `npu`, `gpu`, `cpu`); `--retry` retries a failed NPU |
 | `vinoopeneffects-ctl doctor` | Check daemon, NPU, models, cameras, pipeline, GUI, and config |
 | `vinoopeneffects-ctl watch` | Stream `EffectChanged` and `BypassChanged` signals until interrupted |
 
 ## Inference execution provider (`inference`)
 
-Switch between CPU and Intel NPU at runtime:
+Switch between the Intel NPU, Intel GPU and CPU at runtime:
 
 ```bash
 vinoopeneffects-ctl inference          # show requested, active, available EPs, and fallback detail
 vinoopeneffects-ctl inference npu      # use Intel NPU (OpenVINO EP)
+vinoopeneffects-ctl inference gpu      # use Intel GPU (OpenVINO EP)
 vinoopeneffects-ctl inference cpu      # use CPU
-vinoopeneffects-ctl inference auto     # use NPU if available, else CPU
+vinoopeneffects-ctl inference auto     # use the NPU, else the GPU, else the CPU
 vinoopeneffects-ctl inference --retry  # clear recorded NPU failure and reload
 vinoopeneffects-ctl inference --json   # JSON output
 ```
 
-`active` shows `degraded` when an NPU is present but not running all models. A failed NPU compile is remembered so `auto` stays on CPU across restarts until `--retry` or a driver/runtime update.
+`active` shows `degraded` when an NPU is present but not running all models. A failed NPU compile is remembered so `auto` skips the NPU across restarts until `--retry` or a driver/runtime update.
 
 Selections persist to `~/.config/vinoopeneffects/state.toml` under `[inference] provider`, and can be overridden with `VINOOPENEFFECTS_EP`.
 
@@ -153,7 +154,7 @@ vinoopeneffects-ctl studio-light --on --intensity 60 --brightness 10 --contrast 
 | `--brightness` | `-100`–`100` | Foreground brightness lift (default `30`) |
 | `--contrast` | `0`–`100` | Subject contrast (`50` is neutral) |
 | `--bg-brightness` | `-100`–`100` | Background brightness |
-| `--auto-light` | `true` / `false` | Low-light enhancer (NPU only) |
+| `--auto-light` | `true` / `false` | Low-light enhancer (NPU or GPU only) |
 | `--auto-strength` | `0`–`100` | Auto light strength |
 
 ### Reactions
