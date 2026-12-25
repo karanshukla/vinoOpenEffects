@@ -28,8 +28,9 @@ No root needed. The installer checks every model it downloads, and uses [ovfetch
 | To | Run |
 |---|---|
 | Check the install | `vinoopeneffects-ctl doctor` |
-| Upgrade | `vinoopeneffects-upgrade`, or **Check for Updates** in the window |
+| Upgrade | `vinoopeneffects-upgrade`, or **Check for updates** in the window |
 | Add or drop the window later | `vinoopeneffects-upgrade --gui` or `vinoopeneffects-upgrade --no-gui` |
+| Uninstall | `vinoopeneffects-upgrade --uninstall` (`--purge` also removes settings and backgrounds) |
 | Build from source | `scripts/install.sh` in a clone |
 
 ## Requirements

@@ -21,7 +21,7 @@
 # systemd files, onnxruntime through ovfetch (fetching ovfetch's release
 # binary, hash-pinned, if it isn't installed) and the models, then restarts
 # the daemon if it was running. Nothing is built. It also leaves this script
-# as vinoopeneffects-upgrade, which the GUI's Check for Updates runs, and
+# as vinoopeneffects-upgrade, which the GUI's Check for updates runs, and
 # `vinoopeneffects-upgrade --uninstall` removes it all again.
 #
 # From a checkout, scripts/install.sh builds from source instead.
