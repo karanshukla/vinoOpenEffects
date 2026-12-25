@@ -11,7 +11,7 @@
         the daemon kept alive. Stop only halts the pipeline; the process lives. -->
     <method name="Quit" />
 
-    <!-- "auto" | "cpu" | "npu". Unknown value raises InvalidArgs.
+    <!-- "auto" | "npu" | "gpu" | "cpu". Unknown value raises InvalidArgs.
         Requested-but-unavailable is accepted and reported, not an error,
         so scripts don't race hardware. -->
     <method name="SetInferenceProvider">

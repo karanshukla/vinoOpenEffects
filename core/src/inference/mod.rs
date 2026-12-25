@@ -11,12 +11,17 @@ const INTRA_THREADS: usize = 2;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Set once the NPU/GPU path has failed in `auto` mode, so later model loads go
-/// straight to CPU instead of paying for another failed compile each.
+/// Set once the NPU path has failed in `auto` mode, so later model loads skip
+/// NPU instead of paying for another failed compile each.
 static ACCEL_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// Set once the GPU path has failed in `auto` mode, so later model loads skip
+/// GPU instead of paying for another failed compile each.
+static GPU_FAILED: AtomicBool = AtomicBool::new(false);
 
 pub fn reset_accel_failed() {
     ACCEL_FAILED.store(false, Ordering::Relaxed);
+    GPU_FAILED.store(false, Ordering::Relaxed);
 }
 
 const COMPILE_FIX: &str = "check the NPU driver and compiler with `ovfetch detect`, then run `vinoopeneffects-ctl inference --retry`";
@@ -51,11 +56,12 @@ fn remember_failure(reason: &str) {
     }
 }
 
-/// Forget every NPU failure, in this process and on disk; true if one was recorded.
+/// Forget every NPU/GPU failure, in this process and on disk; true if one was recorded.
 pub fn forget_failures() -> bool {
     let was_failed = ACCEL_FAILED.swap(false, Ordering::Relaxed);
+    let was_gpu_failed = GPU_FAILED.swap(false, Ordering::Relaxed);
     let on_disk = failure::default_path().is_some_and(|p| failure::clear(&p));
-    was_failed || on_disk
+    was_failed || was_gpu_failed || on_disk
 }
 
 /// An NPU exists but `active` isn't it, for a provider that would use it.
@@ -123,12 +129,57 @@ pub fn probe_npu_cached() -> &'static NpuProbe {
     PROBED_NPU.get_or_init(probe_npu)
 }
 
-pub fn available_providers() -> Vec<&'static str> {
-    if probe_npu_cached().available {
-        vec!["cpu", "npu"]
-    } else {
-        vec!["cpu"]
+#[cfg(feature = "npu")]
+pub fn probe_gpu() -> NpuProbe {
+    use ort::ep::ExecutionProvider;
+    if !gpu_present() {
+        return NpuProbe {
+            available: false,
+            reason: Some("no GPU render node found in /dev/dri".into()),
+        };
     }
+    if let Err(e) = ensure_runtime() {
+        return NpuProbe {
+            available: false,
+            reason: Some(format!("onnxruntime unavailable: {e}")),
+        };
+    }
+    if !ort::ep::OpenVINO::is_available().unwrap_or(false) {
+        return NpuProbe {
+            available: false,
+            reason: Some(format!("onnxruntime lacks OpenVINO support; {RUNTIME_FIX}")),
+        };
+    }
+    NpuProbe {
+        available: true,
+        reason: None,
+    }
+}
+
+#[cfg(not(feature = "npu"))]
+pub fn probe_gpu() -> NpuProbe {
+    NpuProbe {
+        available: false,
+        reason: Some("built without `npu` feature (CPU-only build)".into()),
+    }
+}
+
+static PROBED_GPU: std::sync::OnceLock<NpuProbe> = std::sync::OnceLock::new();
+
+pub fn probe_gpu_cached() -> &'static NpuProbe {
+    PROBED_GPU.get_or_init(probe_gpu)
+}
+
+pub fn available_providers() -> Vec<&'static str> {
+    let mut out = Vec::new();
+    if probe_npu_cached().available {
+        out.push("npu");
+    }
+    if probe_gpu_cached().available {
+        out.push("gpu");
+    }
+    out.push("cpu");
+    out
 }
 
 pub fn env_ep() -> Option<String> {
@@ -147,14 +198,32 @@ pub fn effective_ep(configured: &str) -> String {
 }
 
 /// The provider models will land on for `provider` before any is loaded, plus
-/// why it isn't the NPU when one exists.
+/// why it isn't the preferred hardware when one exists.
 pub fn predicted_active(provider: &str) -> (&'static str, Option<String>) {
+    predicted_active_with(provider, npu_blocker(provider), gpu_blocker(provider))
+}
+
+fn predicted_active_with(
+    provider: &str,
+    npu_block: Option<Option<String>>,
+    gpu_block: Option<Option<String>>,
+) -> (&'static str, Option<String>) {
     match provider {
-        "npu" | "auto" => match npu_blocker(provider) {
+        "auto" => match npu_block {
+            None => ("npu", None),
+            Some(npu_reason) => match gpu_block {
+                None => ("gpu", npu_reason),
+                Some(_) => ("cpu", npu_reason),
+            },
+        },
+        "npu" => match npu_block {
             None => ("npu", None),
             Some(reason) => ("cpu", reason),
         },
-        "gpu" => ("gpu", None),
+        "gpu" => match gpu_block {
+            None => ("gpu", None),
+            Some(reason) => ("cpu", reason),
+        },
         _ => ("cpu", None),
     }
 }
@@ -176,6 +245,20 @@ fn npu_blocker(provider: &str) -> Option<Option<String>> {
         if let Some(reason) = recorded_failure() {
             return Some(Some(reason));
         }
+    }
+    None
+}
+
+/// `None` if `provider` (`auto` or `gpu`) should try OpenVINO GPU, else why not:
+/// `Some(None)` when there is simply no GPU and `auto` shouldn't mention it.
+fn gpu_blocker(provider: &str) -> Option<Option<String>> {
+    let probe = probe_gpu_cached();
+    if !probe.available {
+        let quiet = provider == "auto";
+        return Some(if quiet { None } else { probe.reason.clone() });
+    }
+    if provider == "auto" && GPU_FAILED.load(Ordering::Relaxed) {
+        return Some(None);
     }
     None
 }
@@ -214,12 +297,12 @@ pub struct LoadedSession {
     pub fallback: Option<String>,
 }
 
-/// Load `model` on the requested execution provider (`auto`, `cpu`, `npu`, `gpu`).
-/// `auto` and `npu` fall back to CPU when the NPU is missing or fails to compile
-/// the model, and say why in `fallback`; a compile failure is remembered so
-/// `auto` skips the NPU until `--retry` or a driver or runtime change. An
-/// explicit `npu` always tries, and a success clears the record. Only `gpu`
-/// fails outright.
+/// Load `model` on the requested execution provider (`auto`, `npu`, `gpu`, `cpu`).
+/// `auto` probes `NPU -> GPU -> CPU` and never fails on missing/failing
+/// accelerators. Explicit `npu` and `gpu` fall back to CPU when unavailable or
+/// on compile failure, reporting why in `fallback`. A NPU compile failure is
+/// remembered so `auto` skips the NPU until `--retry` or a driver/runtime
+/// change; an explicit `npu` always tries, and a success clears the record.
 pub fn load_session(model: &Path, provider: &str) -> anyhow::Result<LoadedSession> {
     use anyhow::Context;
     let load = |mut builder: ort::session::builder::SessionBuilder| {
@@ -234,25 +317,45 @@ pub fn load_session(model: &Path, provider: &str) -> anyhow::Result<LoadedSessio
             fallback,
         })
     };
+    let model_name = || {
+        model
+            .file_name()
+            .unwrap_or(model.as_os_str())
+            .to_string_lossy()
+    };
 
     let target = provider.trim().to_ascii_lowercase();
     match target.as_str() {
         "cpu" => on_cpu(None),
         "gpu" => {
-            let session = load(build_session("gpu")?)?;
-            Ok(LoadedSession {
-                session,
-                active_ep: "gpu",
-                fallback: None,
-            })
+            if let Some(reason) = gpu_blocker("gpu") {
+                return on_cpu(reason);
+            }
+            match build_session("gpu").and_then(load) {
+                Ok(session) => {
+                    GPU_FAILED.store(false, Ordering::Relaxed);
+                    Ok(LoadedSession {
+                        session,
+                        active_ep: "gpu",
+                        fallback: None,
+                    })
+                }
+                Err(err) => {
+                    let reason = format!("GPU compile failed for {}: {err:#}", model_name());
+                    if !GPU_FAILED.swap(true, Ordering::Relaxed) {
+                        tracing::warn!("{reason}; running on CPU");
+                    }
+                    on_cpu(Some(reason))
+                }
+            }
         }
-        "auto" | "npu" => {
-            if let Some(reason) = npu_blocker(&target) {
+        "npu" => {
+            if let Some(reason) = npu_blocker("npu") {
                 return on_cpu(reason);
             }
             match build_session("npu").and_then(load) {
                 Ok(session) => {
-                    if target == "npu" && forget_failures() {
+                    if forget_failures() {
                         tracing::info!(
                             "NPU compiled on an explicit request; cleared the failure record"
                         );
@@ -264,11 +367,7 @@ pub fn load_session(model: &Path, provider: &str) -> anyhow::Result<LoadedSessio
                     })
                 }
                 Err(err) => {
-                    let name = model
-                        .file_name()
-                        .unwrap_or(model.as_os_str())
-                        .to_string_lossy();
-                    let reason = format!("NPU compile failed for {name}: {err:#}");
+                    let reason = format!("NPU compile failed for {}: {err:#}", model_name());
                     if !ACCEL_FAILED.swap(true, Ordering::Relaxed) {
                         tracing::error!("{reason}; running on CPU. {COMPILE_FIX}");
                         remember_failure(&reason);
@@ -277,37 +376,127 @@ pub fn load_session(model: &Path, provider: &str) -> anyhow::Result<LoadedSessio
                 }
             }
         }
+        "auto" => {
+            let npu_reason = match npu_blocker("auto") {
+                Some(reason) => reason,
+                None => match build_session("npu").and_then(load) {
+                    Ok(session) => {
+                        return Ok(LoadedSession {
+                            session,
+                            active_ep: "npu",
+                            fallback: None,
+                        });
+                    }
+                    Err(err) => {
+                        let reason = format!("NPU compile failed for {}: {err:#}", model_name());
+                        if !ACCEL_FAILED.swap(true, Ordering::Relaxed) {
+                            tracing::error!("{reason}; trying GPU/CPU. {COMPILE_FIX}");
+                            remember_failure(&reason);
+                        }
+                        Some(format!("{reason}; {COMPILE_FIX}"))
+                    }
+                },
+            };
+
+            if gpu_blocker("auto").is_none() {
+                match build_session("gpu").and_then(load) {
+                    Ok(session) => {
+                        return Ok(LoadedSession {
+                            session,
+                            active_ep: "gpu",
+                            fallback: npu_reason,
+                        });
+                    }
+                    Err(err) => {
+                        if !GPU_FAILED.swap(true, Ordering::Relaxed) {
+                            tracing::debug!(
+                                model = %model_name(),
+                                %err,
+                                "OpenVINO GPU unavailable in auto mode; falling back to CPU"
+                            );
+                        }
+                    }
+                }
+            }
+
+            on_cpu(npu_reason)
+        }
         other => {
-            anyhow::bail!("unknown execution provider '{other}': expected auto, cpu, npu or gpu")
+            anyhow::bail!("unknown execution provider '{other}': expected auto, npu, gpu or cpu")
         }
     }
 }
 
-/// Load `model` on the NPU or fail: for models that are only usable there
-/// (too slow on CPU), where CPU fallback would be a trap.
+/// Load `model` on an accelerator (`NPU`, or `GPU` when selected / NPU
+/// unavailable) or fail: for models that are too slow on CPU, where CPU
+/// fallback would be a trap.
 #[cfg(feature = "npu")]
 pub fn load_session_npu(model: &Path, provider: &str) -> anyhow::Result<LoadedSession> {
     use anyhow::Context;
 
     let target = provider.trim().to_ascii_lowercase();
-    anyhow::ensure!(
-        matches!(target.as_str(), "auto" | "npu"),
-        "needs the NPU, but provider is {target}"
-    );
-    let probe = probe_npu_cached();
-    anyhow::ensure!(
-        probe.available,
-        "NPU unavailable: {}",
-        probe.reason.as_deref().unwrap_or("unknown reason")
-    );
-    let session = build_session("npu")?
-        .commit_from_file(model)
-        .with_context(|| format!("load {} on the NPU", model.display()))?;
-    Ok(LoadedSession {
-        session,
-        active_ep: "npu",
-        fallback: None,
-    })
+    match target.as_str() {
+        "npu" => {
+            if let Some(reason) = npu_blocker("npu") {
+                anyhow::bail!(
+                    "NPU unavailable: {}",
+                    reason.as_deref().unwrap_or("unknown reason")
+                );
+            }
+            let session = build_session("npu")?
+                .commit_from_file(model)
+                .with_context(|| format!("load {} on the NPU", model.display()))?;
+            Ok(LoadedSession {
+                session,
+                active_ep: "npu",
+                fallback: None,
+            })
+        }
+        "gpu" => {
+            if let Some(reason) = gpu_blocker("gpu") {
+                anyhow::bail!(
+                    "GPU unavailable: {}",
+                    reason.as_deref().unwrap_or("unknown reason")
+                );
+            }
+            let session = build_session("gpu")?
+                .commit_from_file(model)
+                .with_context(|| format!("load {} on the GPU", model.display()))?;
+            Ok(LoadedSession {
+                session,
+                active_ep: "gpu",
+                fallback: None,
+            })
+        }
+        "auto" => {
+            if npu_blocker("auto").is_none()
+                && let Ok(session) = build_session("npu").and_then(|mut b| {
+                    b.commit_from_file(model)
+                        .with_context(|| format!("load {} on the NPU", model.display()))
+                })
+            {
+                return Ok(LoadedSession {
+                    session,
+                    active_ep: "npu",
+                    fallback: None,
+                });
+            }
+            if gpu_blocker("auto").is_none()
+                && let Ok(session) = build_session("gpu").and_then(|mut b| {
+                    b.commit_from_file(model)
+                        .with_context(|| format!("load {} on the GPU", model.display()))
+                })
+            {
+                return Ok(LoadedSession {
+                    session,
+                    active_ep: "gpu",
+                    fallback: None,
+                });
+            }
+            anyhow::bail!("neither NPU nor GPU is available for {}", model.display())
+        }
+        other => anyhow::bail!("needs NPU or GPU, but provider is {other}"),
+    }
 }
 
 #[cfg(not(feature = "npu"))]
@@ -323,6 +512,26 @@ pub(crate) fn npu_present() -> bool {
 
 #[cfg(not(feature = "npu"))]
 pub(crate) fn npu_present() -> bool {
+    false
+}
+
+#[cfg(feature = "npu")]
+/// Whether the kernel exposes a DRM render node (`/dev/dri/renderD*`).
+pub(crate) fn gpu_present() -> bool {
+    std::fs::read_dir("/dev/dri")
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| {
+            e.file_name()
+                .to_str()
+                .is_some_and(|n| n.starts_with("renderD"))
+        })
+}
+
+#[cfg(not(feature = "npu"))]
+pub(crate) fn gpu_present() -> bool {
     false
 }
 
@@ -454,10 +663,13 @@ fn with_execution_provider(
     let (device, strict) = match requested {
         "cpu" => return Ok(builder),
         "auto" => {
-            if ACCEL_FAILED.load(Ordering::Relaxed) || !probe_npu_cached().available {
+            if !ACCEL_FAILED.load(Ordering::Relaxed) && probe_npu_cached().available {
+                ("NPU", false)
+            } else if !GPU_FAILED.load(Ordering::Relaxed) && probe_gpu_cached().available {
+                ("GPU", false)
+            } else {
                 return Ok(builder);
             }
-            ("NPU", false)
         }
         "npu" => {
             let probe = probe_npu_cached();
@@ -469,9 +681,18 @@ fn with_execution_provider(
             }
             ("NPU", true)
         }
-        "gpu" => ("GPU", true),
+        "gpu" => {
+            let probe = probe_gpu_cached();
+            if !probe.available {
+                anyhow::bail!(
+                    "GPU requested but unavailable: {}",
+                    probe.reason.as_deref().unwrap_or("unknown error")
+                );
+            }
+            ("GPU", true)
+        }
         other => {
-            anyhow::bail!("unknown execution provider '{other}': expected auto, cpu, npu or gpu")
+            anyhow::bail!("unknown execution provider '{other}': expected auto, npu, gpu or cpu")
         }
     };
     let mut ep = OpenVINO::default().with_device_type(device);
@@ -484,6 +705,7 @@ fn with_execution_provider(
             "OpenVINO execution provider unavailable (is ORT_DYLIB_PATH an onnxruntime-openvino build?)"
         );
         ACCEL_FAILED.store(true, Ordering::Relaxed);
+        GPU_FAILED.store(true, Ordering::Relaxed);
         tracing::info!("onnxruntime has no OpenVINO EP; using CPU");
         return Ok(builder);
     }
@@ -517,6 +739,7 @@ mod tests {
         assert!(!degraded_on(false, "auto", "cpu"), "no NPU is just CPU");
         assert!(!degraded_on(false, "npu", "cpu"));
         assert!(degraded_on(true, "auto", "cpu"));
+        assert!(degraded_on(true, "auto", "gpu"));
         assert!(degraded_on(true, "npu", "mixed"));
         assert!(!degraded_on(true, "auto", "npu"));
         assert!(
@@ -524,5 +747,35 @@ mod tests {
             "an explicit cpu is never degraded"
         );
         assert!(!degraded_on(true, "gpu", "gpu"));
+    }
+
+    #[test]
+    fn predicted_active_follows_npu_gpu_cpu_order() {
+        assert_eq!(predicted_active_with("auto", None, None), ("npu", None));
+        assert_eq!(
+            predicted_active_with("auto", Some(None), None),
+            ("gpu", None)
+        );
+        assert_eq!(
+            predicted_active_with("auto", Some(Some("npu err".into())), None),
+            ("gpu", Some("npu err".into()))
+        );
+        assert_eq!(
+            predicted_active_with("auto", Some(None), Some(None)),
+            ("cpu", None)
+        );
+        assert_eq!(
+            predicted_active_with("auto", Some(Some("npu err".into())), Some(None)),
+            ("cpu", Some("npu err".into()))
+        );
+        assert_eq!(
+            predicted_active_with("gpu", Some(None), None),
+            ("gpu", None)
+        );
+        assert_eq!(
+            predicted_active_with("gpu", Some(None), Some(Some("no gpu".into()))),
+            ("cpu", Some("no gpu".into()))
+        );
+        assert_eq!(predicted_active_with("cpu", None, None), ("cpu", None));
     }
 }

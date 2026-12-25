@@ -700,6 +700,17 @@ mod tests {
                 InferenceProvider::Cpu
             ))
         ));
+
+        call(&h, DAEMON_INTERFACE, "SetInferenceProvider", &("gpu",))
+            .await
+            .unwrap();
+        assert_eq!(saved(&h).inference.provider, InferenceProvider::Gpu);
+        assert!(matches!(
+            h.rx.try_recv(),
+            Ok(PipelineCommand::SetInferenceProvider(
+                InferenceProvider::Gpu
+            ))
+        ));
     }
 
     #[tokio::test]

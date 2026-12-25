@@ -13,7 +13,12 @@ pub const KEEP_RUNNING_FORCED: &str = "Always on while Start at Login is enabled
 pub const UNSUPPORTED_SESSION_SUBTITLE: &str =
     "Unsupported in this session. Start from your compositor config.";
 
-const PROCESSOR_OPTIONS: &[(&str, &str)] = &[("auto", "Auto"), ("cpu", "CPU"), ("npu", "NPU")];
+const PROCESSOR_OPTIONS: &[(&str, &str)] = &[
+    ("auto", "Auto"),
+    ("npu", "NPU"),
+    ("gpu", "GPU"),
+    ("cpu", "CPU"),
+];
 
 pub struct PrefsActions {
     pub start_delete_models: bool,
@@ -101,21 +106,18 @@ fn show_camera_group(ui: &mut Ui, state: &mut AppState, cmd_tx: &CmdTx) {
 
 fn show_processor_group(ui: &mut Ui, state: &mut AppState, cmd_tx: &CmdTx) {
     widgets::group_label(ui, "Processor");
-    widgets::group_help(ui, "Auto uses the NPU when available.");
+    widgets::group_help(
+        ui,
+        "Auto picks the best available hardware (NPU, then GPU, then CPU).",
+    );
     let status = state.inference_status_text();
-    let has_npu = state.has_npu();
     widgets::group(ui, |ui| {
         Row::new("Run models on").help(&status).show(ui, |ui, _| {
-            let options: &[(&str, &str)] = if has_npu {
-                PROCESSOR_OPTIONS
-            } else {
-                &PROCESSOR_OPTIONS[..2]
-            };
-            let mut current = options
+            let mut current = PROCESSOR_OPTIONS
                 .iter()
                 .find(|(id, _)| *id == state.inference_requested)
                 .map_or("auto", |(id, _)| *id);
-            if widgets::segmented(ui, "Run models on", &mut current, options) {
+            if widgets::segmented(ui, "Run models on", &mut current, PROCESSOR_OPTIONS) {
                 state.inference_requested = current.into();
                 let _ = cmd_tx.send(GuiCommand::SetInferenceProvider(current.into()));
             }
