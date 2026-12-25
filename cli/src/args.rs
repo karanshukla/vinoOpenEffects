@@ -174,7 +174,7 @@ pub(crate) struct StudioLightArgs {
     /// Background brightness (-100 to 100).
     #[arg(long, value_parser = clap::value_parser!(i8).range(-100..=100))]
     pub(crate) bg_brightness: Option<i8>,
-    /// Low-light enhancer (NPU only; no-op without one).
+    /// Low-light enhancer (NPU or GPU only; no-op without one).
     #[arg(long)]
     pub(crate) auto_light: Option<bool>,
     /// Auto light strength (0-100).

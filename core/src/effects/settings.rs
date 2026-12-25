@@ -20,7 +20,7 @@ pub struct Settings {
     pub studio_bg_brightness: f32,
     /// Gesture-triggered reactions. Manual bursts work regardless.
     pub reactions_enabled: bool,
-    /// Auto light (NPU-only low-light model), and how much of its
+    /// Auto light (NPU/GPU-only low-light model), and how much of its
     /// correction to apply, 0.0..1.0.
     pub auto_light_enabled: bool,
     pub auto_light_strength: f32,

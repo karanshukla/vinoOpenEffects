@@ -18,7 +18,7 @@ use crate::pages::background::contrasting_ink;
 use crate::preview::{
     PILL_BG, PILL_COMPARING, PILL_HOVER, PILL_TEXT, PREVIEW_BG, PREVIEW_STATUS_TEXT,
 };
-use crate::state::parse_hex_color;
+use crate::state::{AUTO_LIGHT_NO_ACCEL, AUTO_LIGHT_ON_CPU, parse_hex_color};
 use vino_ui::Tone;
 
 const AA_TEXT: f64 = 4.5;
@@ -496,6 +496,32 @@ fn studio_light_expand_and_npu_auto_light_toggle() {
         )),
         "{cmds:?}"
     );
+}
+
+#[test]
+fn auto_light_runs_on_a_gpu_and_says_when_the_cpu_is_picked() {
+    let (mut h, _rx, update_tx) = make_harness(960.0, 1200.0, 1.0, |app| {
+        app.state.studio_light.expanded = true;
+        app.state.studio_light.enabled = true;
+    });
+    let caps = |requested: &str| -> VariantMap {
+        [
+            ("inference_requested".into(), str_value(requested)),
+            (
+                "inference_available".into(),
+                shared::dbus::str_array_value(&["gpu", "cpu"]),
+            ),
+        ]
+        .into()
+    };
+    let _ = update_tx.send(UiUpdate::Capabilities(caps("auto")));
+    h.run_steps(3);
+    assert!(h.query_by_label(AUTO_LIGHT_NO_ACCEL).is_none());
+    assert!(h.query_by_label(AUTO_LIGHT_ON_CPU).is_none());
+
+    let _ = update_tx.send(UiUpdate::Capabilities(caps("cpu")));
+    h.run_steps(3);
+    assert!(h.query_by_label(AUTO_LIGHT_ON_CPU).is_some());
 }
 
 #[test]
