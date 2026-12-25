@@ -17,13 +17,14 @@ Development targets Fedora KDE. Other distros work with the packages in [develop
 | Distro | Status | Notes |
 |---|---|---|
 | Fedora 42+ | Primary target | — |
-| Fedora Atomic (Silverblue, Kinoite, Bazzite) | Untested | Install release into `~/.local`; see below for layered GStreamer packages |
+| Fedora Atomic 44+ (Silverblue, Kinoite, Bazzite, Bluefin) | Supported | Nothing to layer; [details](#fedora-atomic-and-other-image-based-distros) |
 | Ubuntu 26.04, Debian 13 | Supported | NPU users need the `render` group ([hardware.md](hardware.md)) |
 | Ubuntu 24.04, Debian 12 | Supported (source build) | Install Rust 1.95+ via `rustup` |
 | Arch | Untested | Install `gst-plugin-pipewire` separately |
 | openSUSE Tumbleweed | Untested | — |
 | openSUSE Leap 15 | Unsupported | Python is too old |
-| openSUSE Aeon / MicroOS | Untested | Use a Tumbleweed distrobox for source builds |
+| openSUSE Aeon | Supported | Nothing to layer |
+| openSUSE Kalpa | Untested | Layer `gstreamer-plugins-good` |
 
 Run `vinoopeneffects-ctl doctor` after installing to see exact package names for any missing runtime dependency.
 
@@ -35,10 +36,11 @@ Because `/usr` is read-only, use the default `~/.local` install (or `/usr/local`
 curl -fsSL https://github.com/karanshukla/vinoOpenEffects/releases/latest/download/install.sh | bash
 ```
 
-Runtime package notes:
+Silverblue, Kinoite, Bazzite, Bluefin and Aeon already ship the GStreamer and PipeWire packages it needs, so there is nothing to layer and no reboot. openSUSE Kalpa leaves out the webcam source: run `sudo transactional-update pkg install gstreamer-plugins-good`, then reboot.
 
-- Daemon, CLI, and GUI live preview need GStreamer with `-plugins-base`, `-plugins-good`, and `pipewire-gstreamer`.
-- Run `vinoopeneffects-ctl doctor` to see what to pass to `rpm-ostree install` (then reboot), or pass `bash -s -- --no-gui`.
+CI installs a release on the Silverblue, Kinoite, Bazzite and Aeon images with `/usr` read-only and streams from the virtual camera ([images.yml](../.github/workflows/images.yml)). That covers the test pattern on a CPU, not a real webcam, an NPU or the GUI.
+
+- If you removed packages from your image, `vinoopeneffects-ctl doctor` prints the `rpm-ostree` or `transactional-update` command for whatever is missing.
 - If `vinoopeneffects-ctl status` says the daemon is not activatable, run `systemctl --user daemon-reload` or log out and back in.
 
 If host libraries are older than Ubuntu 26.04's or when building from source, build inside a matching toolbox or distrobox:
