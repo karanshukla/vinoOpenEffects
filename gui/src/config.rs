@@ -23,6 +23,10 @@ pub struct GuiConfig {
     pub system_title_bar: bool,
     /// The desktop's colours in the window instead of vinoOpenEffects's.
     pub system_colors: bool,
+    /// Ask GitHub once a day for a newer release.
+    pub update_reminders: bool,
+    /// Install it too.
+    pub auto_update: bool,
 }
 
 impl GuiConfig {
@@ -99,6 +103,8 @@ mod tests {
             window_height: Some(9000.0),
             system_title_bar: true,
             system_colors: true,
+            update_reminders: true,
+            auto_update: true,
         };
         assert_eq!(cfg.initial_size(), [340.0, 2160.0]);
         let text = toml::to_string_pretty(&cfg).unwrap();

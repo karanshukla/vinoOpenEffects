@@ -69,7 +69,7 @@ Pass `--no-gui` after `bash -s --` to install only the daemon and `vinoopeneffec
 
 Prebuilt binaries are compiled on Ubuntu 26.04 and require glibc, GStreamer, and PipeWire at least that new. On older distros, build from source or inside a toolbox. On NixOS, enable `programs.nix-ld`.
 
-To upgrade later, choose **Check for updates** on the **About** page or run `vinoopeneffects-upgrade` (or `vinoopeneffects-upgrade v5`).
+To upgrade later, choose **Check for updates** on the **About** page or run `vinoopeneffects-upgrade` (or `vinoopeneffects-upgrade v5`). **Preferences** can also remind you once a day while the window is open, or install updates by itself; both are off by default. An automatic install doesn't restart a running daemon, so the camera keeps the old version until the daemon next starts.
 
 ### From a checkout
 

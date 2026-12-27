@@ -233,8 +233,11 @@ if command -v busctl >/dev/null 2>&1; then
 fi
 if command -v systemctl >/dev/null 2>&1; then
     user_session systemctl --user daemon-reload >/dev/null 2>&1 || true
-    # A running daemon keeps the old binary until it restarts.
-    user_session systemctl --user try-restart vinoopeneffects-daemon.service >/dev/null 2>&1 || true
+    # A running daemon keeps the old binary until it restarts. An automatic
+    # update (vino-ui sets this) leaves it running: it may be in a video call.
+    if [ -z "${VINO_UPDATE_UNATTENDED:-}" ]; then
+        user_session systemctl --user try-restart vinoopeneffects-daemon.service >/dev/null 2>&1 || true
+    fi
 fi
 if [ "$gui" = 1 ]; then
     if command -v gtk-update-icon-cache >/dev/null 2>&1; then
