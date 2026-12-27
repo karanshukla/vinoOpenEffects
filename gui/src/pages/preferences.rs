@@ -2,6 +2,7 @@
 //! confirmation), Startup, and Window.
 
 use vino_ui::eframe::egui::{self, Ui};
+use vino_ui::update::Updater;
 use vino_ui::{Button, ChipKind, Column, Row, Tone, theme, widgets, window};
 
 use crate::constants::BUNDLED_MODELS;
@@ -29,6 +30,7 @@ pub fn show(
     state: &mut AppState,
     cmd_tx: &CmdTx,
     app_title_bar: &mut bool,
+    updater: &Updater,
 ) -> PrefsActions {
     let mut actions = PrefsActions {
         start_delete_models: false,
@@ -53,6 +55,14 @@ pub fn show(
                 &mut state.config.system_title_bar,
                 app_title_bar,
                 &mut state.config.system_colors,
+            ) {
+                state.config.save();
+            }
+            if vino_ui::about::updates_group(
+                ui,
+                updater,
+                &mut state.config.update_reminders,
+                &mut state.config.auto_update,
             ) {
                 state.config.save();
             }

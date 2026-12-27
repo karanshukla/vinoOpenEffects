@@ -574,7 +574,11 @@ impl VinoOpenEffectsApp {
         ui.spacing_mut().item_spacing = vec2(18.0, 0.0);
         a11y::tab_list(ui, "Pages");
         for page in Page::ALL {
-            if widgets::tab(ui, page.title(), self.page == page, true, colors).clicked() {
+            let title = match (page, self.updater.available()) {
+                (Page::About, Some(tag)) => format!("{} ({tag})", page.title()),
+                _ => page.title().to_owned(),
+            };
+            if widgets::tab(ui, &title, self.page == page, true, colors).clicked() {
                 self.page = page;
             }
         }
@@ -604,6 +608,12 @@ impl VinoOpenEffectsApp {
             }
             self.last_page = Some(self.page);
         }
+        about::remind(
+            &ctx,
+            &mut self.updater,
+            self.state.config.update_reminders,
+            self.state.config.auto_update,
+        );
         self.handle_close_request(&ctx, now);
         self.sync_preview_lifecycle(&ctx);
 
@@ -647,6 +657,7 @@ impl VinoOpenEffectsApp {
                                     &mut self.state,
                                     &self.cmd_tx,
                                     &mut self.app_title_bar,
+                                    &self.updater,
                                 )
                             });
                         if actions.start_delete_models
