@@ -1,9 +1,9 @@
 //! Preferences page: Camera, Processor, Models (with inline delete
-//! confirmation), Startup, and Window.
+//! confirmation), Startup, and Updates.
 
 use vino_ui::eframe::egui::{self, Ui};
 use vino_ui::update::Updater;
-use vino_ui::{Button, ChipKind, Column, Row, Tone, theme, widgets, window};
+use vino_ui::{Button, ChipKind, Column, Row, Tone, theme, widgets};
 
 use crate::constants::BUNDLED_MODELS;
 use crate::dbus_client::{CmdTx, GuiCommand};
@@ -25,13 +25,7 @@ pub struct PrefsActions {
     pub start_delete_models: bool,
 }
 
-pub fn show(
-    ui: &mut Ui,
-    state: &mut AppState,
-    cmd_tx: &CmdTx,
-    app_title_bar: &mut bool,
-    updater: &Updater,
-) -> PrefsActions {
+pub fn show(ui: &mut Ui, state: &mut AppState, cmd_tx: &CmdTx, updater: &Updater) -> PrefsActions {
     let mut actions = PrefsActions {
         start_delete_models: false,
     };
@@ -50,14 +44,6 @@ pub fn show(
             show_camera_group(ui, state, cmd_tx);
             show_processor_group(ui, state, cmd_tx);
             show_startup_group(ui, state);
-            if window::desktop_group(
-                ui,
-                &mut state.config.system_title_bar,
-                app_title_bar,
-                &mut state.config.system_colors,
-            ) {
-                state.config.save();
-            }
             if vino_ui::about::updates_group(
                 ui,
                 updater,

@@ -65,6 +65,7 @@ fn main() -> eframe::Result {
         },
         Box::new(move |cc| {
             theme::install(&cc.egui_ctx);
+            theme::use_mode(&cc.egui_ctx, theme::ThemeMode::parse(&config.theme));
             theme::use_system_colours(&cc.egui_ctx, config.system_colors);
 
             let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<GuiCommand>();

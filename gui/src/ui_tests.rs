@@ -197,6 +197,11 @@ fn narrow_and_zoomed_layouts_render_cleanly_with_top_tabs() {
     );
     assert!(
         h_narrow
+            .query_by_role_and_label(Role::Tab, "Appearance")
+            .is_some()
+    );
+    assert!(
+        h_narrow
             .query_by_role_and_label(Role::Tab, "About")
             .is_some()
     );
@@ -632,7 +637,7 @@ fn preview_problem_and_live_states_and_toast_render() {
 
 #[test]
 fn one_row_header_keeps_title_tabs_and_master_switch_non_overlapping() {
-    let (h, _rx, _tx) = make_harness(760.0, 680.0, 1.0, |app| {
+    let (h, _rx, _tx) = make_harness(860.0, 680.0, 1.0, |app| {
         app.app_title_bar = true;
     });
     assert_eq!(
@@ -892,8 +897,16 @@ fn inline_color_picker_supports_keyboard_adjustment_for_sv_and_hue() {
 
 /// Not clicked: the page saves to the user's own gui.toml.
 #[test]
-fn preferences_offers_the_system_title_bar_off() {
-    let (h, _rx, _tx) = make_harness(960.0, 680.0, 1.0, |app| app.page = Page::Preferences);
+fn appearance_offers_theme_and_system_title_bar_off() {
+    let (h, _rx, _tx) = make_harness(960.0, 680.0, 1.0, |app| app.page = Page::Appearance);
+    for (label, expected) in [
+        ("System", egui::accesskit::Toggled::True),
+        ("Light", egui::accesskit::Toggled::False),
+        ("Dark", egui::accesskit::Toggled::False),
+    ] {
+        let radio = h.get_by_role_and_label(Role::RadioButton, label);
+        assert_eq!(radio.accesskit_node().toggled(), Some(expected), "{label}");
+    }
     let switch = h.get_by_role_and_label(Role::Switch, "System title bar");
     assert_eq!(
         switch.accesskit_node().toggled(),
