@@ -48,16 +48,23 @@ const QUIT_TIMEOUT: Duration = Duration::from_secs(2);
 pub enum Page {
     Effects,
     Preferences,
+    Appearance,
     About,
 }
 
 impl Page {
-    pub const ALL: [Page; 3] = [Page::Effects, Page::Preferences, Page::About];
+    pub const ALL: [Page; 4] = [
+        Page::Effects,
+        Page::Preferences,
+        Page::Appearance,
+        Page::About,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
             Page::Effects => "Effects",
             Page::Preferences => "Preferences",
+            Page::Appearance => "Appearance",
             Page::About => about::TITLE,
         }
     }
@@ -272,6 +279,8 @@ impl VinoOpenEffectsApp {
             } else if i.key_pressed(egui::Key::Num2) || i.key_pressed(egui::Key::Comma) {
                 Some(Page::Preferences)
             } else if i.key_pressed(egui::Key::Num3) {
+                Some(Page::Appearance)
+            } else if i.key_pressed(egui::Key::Num4) {
                 Some(Page::About)
             } else {
                 None
@@ -652,13 +661,7 @@ impl VinoOpenEffectsApp {
                     Page::Preferences => {
                         let actions =
                             widgets::page_scroll(ui, "Preferences", widgets::WIDE_MAX, |ui| {
-                                preferences::show(
-                                    ui,
-                                    &mut self.state,
-                                    &self.cmd_tx,
-                                    &mut self.app_title_bar,
-                                    &self.updater,
-                                )
+                                preferences::show(ui, &mut self.state, &self.cmd_tx, &self.updater)
                             });
                         if actions.start_delete_models
                             && self.delete_rx.is_none()
@@ -674,6 +677,21 @@ impl VinoOpenEffectsApp {
                                 ctx.request_repaint();
                             });
                         }
+                    }
+                    Page::Appearance => {
+                        widgets::page_scroll(ui, "Appearance", widgets::CONTENT_MAX, |ui| {
+                            let mut mode = theme::ThemeMode::parse(&self.state.config.theme);
+                            if window::appearance_group(
+                                ui,
+                                &mut mode,
+                                &mut self.state.config.system_title_bar,
+                                &mut self.app_title_bar,
+                                &mut self.state.config.system_colors,
+                            ) {
+                                self.state.config.theme = mode.as_str().into();
+                                self.state.config.save();
+                            }
+                        });
                     }
                     Page::About => {
                         widgets::page_scroll(ui, about::TITLE, widgets::CONTENT_MAX, |ui| {

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 pub const DEFAULT_SIZE: [f32; 2] = [1280.0, 760.0];
 const OLD_DEFAULT_SIZE: [f32; 2] = [960.0, 680.0];
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct GuiConfig {
     /// When true, closing the window leaves the daemon running. When false
@@ -19,6 +19,8 @@ pub struct GuiConfig {
     pub window_width: Option<f32>,
     /// Last window height in logical points, persisted across launches.
     pub window_height: Option<f32>,
+    /// Light/dark/system theme preference (`"system"`, `"light"`, or `"dark"`).
+    pub theme: String,
     /// The desktop's title bar on the window instead of its own.
     pub system_title_bar: bool,
     /// The desktop's colours in the window instead of vinoOpenEffects's.
@@ -27,6 +29,21 @@ pub struct GuiConfig {
     pub update_reminders: bool,
     /// Install it too.
     pub auto_update: bool,
+}
+
+impl Default for GuiConfig {
+    fn default() -> Self {
+        Self {
+            keep_running_in_background: false,
+            window_width: None,
+            window_height: None,
+            theme: "system".into(),
+            system_title_bar: false,
+            system_colors: false,
+            update_reminders: false,
+            auto_update: false,
+        }
+    }
 }
 
 impl GuiConfig {
@@ -101,6 +118,7 @@ mod tests {
             keep_running_in_background: true,
             window_width: Some(100.0),
             window_height: Some(9000.0),
+            theme: "dark".into(),
             system_title_bar: true,
             system_colors: true,
             update_reminders: true,
@@ -110,5 +128,12 @@ mod tests {
         let text = toml::to_string_pretty(&cfg).unwrap();
         let parsed: GuiConfig = toml::from_str(&text).unwrap();
         assert_eq!(parsed, cfg);
+    }
+
+    #[test]
+    fn existing_toml_without_theme_defaults_to_system() {
+        let parsed: GuiConfig = toml::from_str("system_title_bar = true\n").unwrap();
+        assert_eq!(parsed.theme, "system");
+        assert!(parsed.system_title_bar);
     }
 }
