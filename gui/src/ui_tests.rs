@@ -637,7 +637,7 @@ fn preview_problem_and_live_states_and_toast_render() {
 
 #[test]
 fn one_row_header_keeps_title_tabs_and_master_switch_non_overlapping() {
-    let (h, _rx, _tx) = make_harness(760.0, 680.0, 1.0, |app| {
+    let (h, _rx, _tx) = make_harness(860.0, 680.0, 1.0, |app| {
         app.app_title_bar = true;
     });
     assert_eq!(

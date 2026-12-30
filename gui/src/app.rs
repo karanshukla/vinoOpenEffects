@@ -28,7 +28,7 @@ use crate::state::{AppState, ModelsDiskInfo, ensure_preset_images, status_banner
 
 pub const MIN_WINDOW_SIZE: [f32; 2] = [340.0, 320.0];
 /// From this window width the header is one row: name, tabs, status, switch.
-const ONE_ROW_HEADER_FROM: f32 = 760.0;
+const ONE_ROW_HEADER_FROM: f32 = 860.0;
 /// The Effects page's margin, and the gap between preview and controls.
 const EFFECTS_GAP: f32 = 12.0;
 /// Between two effect groups.
