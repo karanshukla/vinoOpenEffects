@@ -42,7 +42,7 @@ pub(crate) const PILL_BG: [u8; 4] = [14, 14, 17, 178];
 pub(crate) const PILL_HOVER: [u8; 4] = [30, 30, 36, 204];
 pub(crate) const PILL_COMPARING: [u8; 4] = [60, 60, 70, 230];
 pub(crate) const PILL_TEXT: Color32 = Color32::from_rgb(0xf2, 0xf2, 0xf5);
-pub(crate) const PILL_BORDER: Color32 = Color32::from_rgba_unmultiplied(130, 134, 142, 200);
+pub(crate) const PILL_BORDER: [u8; 4] = [130, 134, 142, 200];
 
 #[derive(Default)]
 struct FrameSlot {
@@ -688,7 +688,7 @@ fn live_pill(ui: &mut Ui, text: &str, dot_color: Color32) {
         painter.rect_stroke(
             rect,
             radius,
-            Stroke::new(1.0, PILL_BORDER),
+            Stroke::new(1.0, rgba_color(PILL_BORDER)),
             StrokeKind::Inside,
         );
         painter.circle_filled(pos2(rect.left() + 13.0, rect.center().y), 4.0, dot_color);
@@ -717,7 +717,7 @@ fn node_pill(ui: &mut Ui, name: &str) {
         painter.rect_stroke(
             rect,
             radius,
-            Stroke::new(1.0, PILL_BORDER),
+            Stroke::new(1.0, rgba_color(PILL_BORDER)),
             StrokeKind::Inside,
         );
         painter.galley(
@@ -779,7 +779,7 @@ fn pill_button(
         let stroke = if resp.has_focus() {
             Stroke::new(2.0, theme::palette(ui.ctx()).accent)
         } else {
-            Stroke::new(1.0, PILL_BORDER)
+            Stroke::new(1.0, rgba_color(PILL_BORDER))
         };
         painter.rect_stroke(rect, radius, stroke, StrokeKind::Inside);
         let mut x = rect.left() + 11.0;

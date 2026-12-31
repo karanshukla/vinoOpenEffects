@@ -97,10 +97,7 @@ fn pill_text_meets_aa_over_any_video() {
 
 #[test]
 fn pill_border_meets_aa_ui_over_preview_bg() {
-    let border = over(
-        rgba_arr(PILL_BORDER.to_srgba_unmultiplied()),
-        c32(PREVIEW_BG),
-    );
+    let border = over(rgba_arr(PILL_BORDER), c32(PREVIEW_BG));
     let ratio = contrast(border, c32(PREVIEW_BG));
     assert!(ratio >= AA_UI, "pill border vs preview bg {ratio:.2}:1");
 }
