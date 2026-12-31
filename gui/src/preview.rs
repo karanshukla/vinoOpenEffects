@@ -42,7 +42,7 @@ pub(crate) const PILL_BG: [u8; 4] = [14, 14, 17, 178];
 pub(crate) const PILL_HOVER: [u8; 4] = [30, 30, 36, 204];
 pub(crate) const PILL_COMPARING: [u8; 4] = [60, 60, 70, 230];
 pub(crate) const PILL_TEXT: Color32 = Color32::from_rgb(0xf2, 0xf2, 0xf5);
-const PILL_BORDER: Color32 = Color32::from_rgba_premultiplied(42, 42, 42, 42);
+pub(crate) const PILL_BORDER: Color32 = Color32::from_rgba_unmultiplied(130, 134, 142, 200);
 
 #[derive(Default)]
 struct FrameSlot {
@@ -472,7 +472,7 @@ impl PreviewPlayer {
 
     /// Paint the preview canvas and its floating overlay controls into `rect`.
     pub fn show(&mut self, ui: &mut Ui, rect: Rect, state: &mut AppState, cmd_tx: &CmdTx) {
-        let radius = CornerRadius::same(12);
+        let radius = CornerRadius::from(theme::shape::MEDIUM);
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, radius, PREVIEW_BG);
 
@@ -683,10 +683,11 @@ fn live_pill(ui: &mut Ui, text: &str, dot_color: Color32) {
     let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
-        painter.rect_filled(rect, CornerRadius::same(14), rgba_color(PILL_BG));
+        let radius = CornerRadius::from(theme::shape::full(rect.height()));
+        painter.rect_filled(rect, radius, rgba_color(PILL_BG));
         painter.rect_stroke(
             rect,
-            CornerRadius::same(14),
+            radius,
             Stroke::new(1.0, PILL_BORDER),
             StrokeKind::Inside,
         );
@@ -711,10 +712,11 @@ fn node_pill(ui: &mut Ui, name: &str) {
     let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
-        painter.rect_filled(rect, CornerRadius::same(14), rgba_color(PILL_BG));
+        let radius = CornerRadius::from(theme::shape::full(rect.height()));
+        painter.rect_filled(rect, radius, rgba_color(PILL_BG));
         painter.rect_stroke(
             rect,
-            CornerRadius::same(14),
+            radius,
             Stroke::new(1.0, PILL_BORDER),
             StrokeKind::Inside,
         );
@@ -772,13 +774,14 @@ fn pill_button(
             rgba_color(PILL_BG)
         };
         let painter = ui.painter();
-        painter.rect_filled(rect, CornerRadius::same(15), bg);
+        let radius = CornerRadius::from(theme::shape::full(rect.height()));
+        painter.rect_filled(rect, radius, bg);
         let stroke = if resp.has_focus() {
             Stroke::new(2.0, theme::palette(ui.ctx()).accent)
         } else {
             Stroke::new(1.0, PILL_BORDER)
         };
-        painter.rect_stroke(rect, CornerRadius::same(15), stroke, StrokeKind::Inside);
+        painter.rect_stroke(rect, radius, stroke, StrokeKind::Inside);
         let mut x = rect.left() + 11.0;
         if let Some(ic) = icon {
             let icon_rect =

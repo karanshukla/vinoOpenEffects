@@ -16,7 +16,7 @@ use crate::constants::{BG_IMAGE_PRESETS, BG_PRESETS, BUNDLED_MODELS};
 use crate::dbus_client::{CameraInfo, GuiCommand, UiUpdate};
 use crate::pages::background::contrasting_ink;
 use crate::preview::{
-    PILL_BG, PILL_COMPARING, PILL_HOVER, PILL_TEXT, PREVIEW_BG, PREVIEW_STATUS_TEXT,
+    PILL_BG, PILL_BORDER, PILL_COMPARING, PILL_HOVER, PILL_TEXT, PREVIEW_BG, PREVIEW_STATUS_TEXT,
 };
 use crate::state::{AUTO_LIGHT_NO_ACCEL, AUTO_LIGHT_ON_CPU, parse_hex_color};
 use vino_ui::Tone;
@@ -93,6 +93,16 @@ fn pill_text_meets_aa_over_any_video() {
             assert!(ratio >= AA_TEXT, "{name} pill text {ratio:.2}:1");
         }
     }
+}
+
+#[test]
+fn pill_border_meets_aa_ui_over_preview_bg() {
+    let border = over(
+        rgba_arr(PILL_BORDER.to_srgba_unmultiplied()),
+        c32(PREVIEW_BG),
+    );
+    let ratio = contrast(border, c32(PREVIEW_BG));
+    assert!(ratio >= AA_UI, "pill border vs preview bg {ratio:.2}:1");
 }
 
 #[test]
