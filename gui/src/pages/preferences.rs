@@ -134,7 +134,7 @@ fn show_models_group(ui: &mut Ui, state: &mut AppState, actions: &mut PrefsActio
         for model in BUNDLED_MODELS {
             Row::new(model.name).help(model.purpose).show(ui, |ui, _| {
                 match state.models_ready {
-                    Some(true) => widgets::chip(ui, ChipKind::Ok, "Ready"),
+                    Some(true) => widgets::chip(ui, ChipKind::Neutral, "Ready"),
                     Some(false) => widgets::chip(ui, ChipKind::Warn, "Missing"),
                     None => widgets::chip(ui, ChipKind::Neutral, "Checking…"),
                 };
@@ -156,9 +156,10 @@ fn show_models_group(ui: &mut Ui, state: &mut AppState, actions: &mut PrefsActio
                 .tone(Tone::Error)
                 .show(ui, |ui, _| {
                     if ui
-                        .add_enabled(
-                            !state.deleting_models,
-                            Button::destructive("Delete").small(),
+                        .add(
+                            Button::destructive("Delete")
+                                .small()
+                                .busy(state.deleting_models),
                         )
                         .clicked()
                     {
@@ -178,7 +179,11 @@ fn show_models_group(ui: &mut Ui, state: &mut AppState, actions: &mut PrefsActio
                 .help(&subtitle)
                 .show(ui, |ui, _| {
                     if state.deleting_models {
-                        widgets::spinner(ui);
+                        ui.horizontal(|ui| {
+                            widgets::spinner(ui);
+                            let label = widgets::small(ui, "Deleting…");
+                            vino_ui::a11y::live(&label);
+                        });
                     } else if ui
                         .add_enabled(can_delete, Button::secondary("Delete…").small())
                         .clicked()

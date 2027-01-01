@@ -372,14 +372,15 @@ impl VinoOpenEffectsApp {
 
     /// Draw the master Effects switch directly into a `Layout::right_to_left`
     /// container so it stays right-aligned and takes only its natural width.
-    fn draw_master_switch_rtl(&mut self, ui: &mut Ui) {
+    fn draw_master_switch_rtl(&mut self, ui: &mut Ui, text_color: egui::Color32) {
         let mut effects_on = !self.state.bypass;
         let before = effects_on;
         ui.add(
             egui::Label::new(
                 RichText::new("Effects")
                     .size(13.5)
-                    .family(theme::semibold()),
+                    .family(theme::semibold())
+                    .color(text_color),
             )
             .selectable(false),
         );
@@ -566,7 +567,7 @@ impl VinoOpenEffectsApp {
                         }
                         if one_row {
                             if self.page == Page::Effects {
-                                self.draw_master_switch_rtl(ui);
+                                self.draw_master_switch_rtl(ui, colors.text);
                                 ui.add_space(12.0);
                             }
                             self.status_chip(ui);
@@ -649,7 +650,7 @@ impl VinoOpenEffectsApp {
                         if self.page == Page::Effects {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.add_space(widgets::SCROLL_GAP + widgets::SCROLL_BAR);
-                                self.draw_master_switch_rtl(ui);
+                                self.draw_master_switch_rtl(ui, p.text);
                             });
                         }
                     });

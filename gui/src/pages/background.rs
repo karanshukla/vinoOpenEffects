@@ -229,12 +229,14 @@ fn show_colors_section(ui: &mut Ui, state: &mut BackgroundState, cmd_tx: &CmdTx)
 /// color picker which embeds `"📋"` U+1F4CB, missing from VinoUI's fonts).
 fn show_inline_color_picker(ui: &mut Ui, state: &mut BackgroundState, cmd_tx: &CmdTx) {
     let p = theme::palette(ui.ctx());
+    let enabled = ui.is_enabled();
     let picker_w = ui.available_width().clamp(160.0, 260.0);
     let mut hsv_changed = false;
 
     // 2D Saturation (x) × Value (y) square for the active hue.
     let (sv_rect, sv_resp) = ui.allocate_exact_size(vec2(picker_w, 108.0), Sense::click_and_drag());
-    if (sv_resp.clicked() || sv_resp.dragged())
+    if enabled
+        && (sv_resp.clicked() || sv_resp.dragged())
         && let Some(pos) = sv_resp.interact_pointer_pos()
     {
         sv_resp.request_focus();
@@ -242,7 +244,7 @@ fn show_inline_color_picker(ui: &mut Ui, state: &mut BackgroundState, cmd_tx: &C
         state.custom_hsv[2] = (1.0 - (pos.y - sv_rect.top()) / sv_rect.height()).clamp(0.0, 1.0);
         hsv_changed = true;
     }
-    if sv_resp.has_focus() {
+    if enabled && sv_resp.has_focus() {
         ui.memory_mut(|m| {
             m.set_focus_lock_filter(
                 sv_resp.id,
@@ -294,7 +296,7 @@ fn show_inline_color_picker(ui: &mut Ui, state: &mut BackgroundState, cmd_tx: &C
                 let s = col as f32 / cols as f32;
                 let x = sv_rect.left() + sv_rect.width() * s;
                 let [r, g, b] = hsv_to_rgb([state.custom_hsv[0], s, v]);
-                mesh.colored_vertex(egui::pos2(x, y), Color32::from_rgb(r, g, b));
+                mesh.colored_vertex(egui::pos2(x, y), dim(Color32::from_rgb(r, g, b), enabled));
             }
         }
         let stride = (cols + 1) as u32;
@@ -308,14 +310,14 @@ fn show_inline_color_picker(ui: &mut Ui, state: &mut BackgroundState, cmd_tx: &C
         painter.add(egui::Shape::mesh(mesh));
         painter.rect_stroke(
             sv_rect,
-            CornerRadius::same(4),
-            Stroke::new(1.0, p.edge),
+            CornerRadius::from(theme::shape::EXTRA_SMALL),
+            Stroke::new(1.0, dim(p.edge, enabled)),
             StrokeKind::Inside,
         );
-        if sv_resp.has_focus() {
+        if enabled && sv_resp.has_focus() {
             painter.rect_stroke(
                 sv_rect.expand(2.0),
-                CornerRadius::same(6),
+                CornerRadius::from(theme::shape::SMALL),
                 Stroke::new(2.0, p.accent),
                 StrokeKind::Outside,
             );
@@ -324,30 +326,32 @@ fn show_inline_color_picker(ui: &mut Ui, state: &mut BackgroundState, cmd_tx: &C
             sv_rect.left() + state.custom_hsv[1] * sv_rect.width(),
             sv_rect.top() + (1.0 - state.custom_hsv[2]) * sv_rect.height(),
         );
-        let ink = contrasting_ink(hsv_to_rgb(state.custom_hsv));
+        let ink = dim(contrasting_ink(hsv_to_rgb(state.custom_hsv)), enabled);
         painter.circle_stroke(marker, 5.5, Stroke::new(2.0, ink));
     }
     sv_resp.widget_info(|| {
         egui::WidgetInfo::labeled(
             egui::Role::Slider,
-            ui.is_enabled(),
+            enabled,
             "Color saturation and brightness",
         )
     });
 
-    ui.add_space(6.0);
+    ui.add_space(4.0);
 
-    // Horizontal rainbow Hue bar.
-    let (hue_rect, hue_resp) =
-        ui.allocate_exact_size(vec2(picker_w, 16.0), Sense::click_and_drag());
-    if (hue_resp.clicked() || hue_resp.dragged())
+    // Horizontal rainbow Hue bar (24 px hit target for WCAG 2.5.8, 16 px visual bar).
+    let (hue_hit_rect, hue_resp) =
+        ui.allocate_exact_size(vec2(picker_w, 24.0), Sense::click_and_drag());
+    let hue_rect = Rect::from_center_size(hue_hit_rect.center(), vec2(picker_w, 16.0));
+    if enabled
+        && (hue_resp.clicked() || hue_resp.dragged())
         && let Some(pos) = hue_resp.interact_pointer_pos()
     {
         hue_resp.request_focus();
         state.custom_hsv[0] = ((pos.x - hue_rect.left()) / hue_rect.width()).clamp(0.0, 1.0);
         hsv_changed = true;
     }
-    if hue_resp.has_focus() {
+    if enabled && hue_resp.has_focus() {
         ui.memory_mut(|m| {
             m.set_focus_lock_filter(
                 hue_resp.id,
@@ -382,7 +386,7 @@ fn show_inline_color_picker(ui: &mut Ui, state: &mut BackgroundState, cmd_tx: &C
             hsv_changed = true;
         }
     }
-    if ui.is_rect_visible(hue_rect) {
+    if ui.is_rect_visible(hue_hit_rect) {
         let painter = ui.painter();
         let stops = 6usize;
         let mut mesh = egui::Mesh::default();
@@ -390,7 +394,7 @@ fn show_inline_color_picker(ui: &mut Ui, state: &mut BackgroundState, cmd_tx: &C
             let t = i as f32 / stops as f32;
             let x = hue_rect.left() + hue_rect.width() * t;
             let [r, g, b] = hsv_to_rgb([t, 1.0, 1.0]);
-            let c = Color32::from_rgb(r, g, b);
+            let c = dim(Color32::from_rgb(r, g, b), enabled);
             mesh.colored_vertex(egui::pos2(x, hue_rect.top()), c);
             mesh.colored_vertex(egui::pos2(x, hue_rect.bottom()), c);
         }
@@ -402,29 +406,33 @@ fn show_inline_color_picker(ui: &mut Ui, state: &mut BackgroundState, cmd_tx: &C
         painter.add(egui::Shape::mesh(mesh));
         painter.rect_stroke(
             hue_rect,
-            CornerRadius::same(4),
-            Stroke::new(1.0, p.edge),
+            CornerRadius::from(theme::shape::EXTRA_SMALL),
+            Stroke::new(1.0, dim(p.edge, enabled)),
             StrokeKind::Inside,
         );
-        if hue_resp.has_focus() {
+        if enabled && hue_resp.has_focus() {
             painter.rect_stroke(
                 hue_rect.expand(2.0),
-                CornerRadius::same(6),
+                CornerRadius::from(theme::shape::SMALL),
                 Stroke::new(2.0, p.accent),
                 StrokeKind::Outside,
             );
         }
         let hx = hue_rect.left() + state.custom_hsv[0] * hue_rect.width();
         let handle = Rect::from_center_size(egui::pos2(hx, hue_rect.center().y), vec2(6.0, 16.0));
-        painter.rect_filled(handle, CornerRadius::same(3), Color32::WHITE);
+        painter.rect_filled(
+            handle,
+            CornerRadius::from(theme::shape::EXTRA_SMALL),
+            dim(theme::LIGHT.bg, enabled),
+        );
         painter.rect_stroke(
             handle,
-            CornerRadius::same(3),
-            Stroke::new(1.5, Color32::from_rgb(0x11, 0x12, 0x14)),
+            CornerRadius::from(theme::shape::EXTRA_SMALL),
+            Stroke::new(1.5, dim(theme::DARK.primary_text, enabled)),
             StrokeKind::Inside,
         );
     }
-    hue_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, ui.is_enabled(), "Hue"));
+    hue_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, enabled, "Hue"));
 
     if hsv_changed {
         let rgb = hsv_to_rgb(state.custom_hsv);
@@ -498,8 +506,8 @@ pub(crate) fn contrasting_ink(rgb: [u8; 3]) -> Color32 {
     };
     let luma = 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
     if luma > 0.179 {
-        Color32::from_rgb(0x11, 0x12, 0x14)
+        theme::DARK.primary_text
     } else {
-        Color32::WHITE
+        theme::LIGHT.bg
     }
 }
